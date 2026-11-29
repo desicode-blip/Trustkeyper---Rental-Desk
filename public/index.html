@@ -712,7 +712,7 @@ function onboardScreen(user,prof){const st={name:prof.name||user.displayName||''
    if(!st.name){er.hidden=false;er.textContent='Type your name.';return;}if(!st.lang){er.hidden=false;er.textContent='Pick a language.';return;}
    const data={name:st.name,phone:st.phone,lang:st.lang,email:user.email?String(user.email).toLowerCase():(user.phoneNumber||''),updatedAt:new Date().toISOString(),...(prof.joinedAt?{}:{joinedAt:new Date().toISOString()})};
    try{await fdb.doc('profiles/'+data.email).set(data,{merge:true});S.profile={...prof,...data};gateScreen('');startDesk(user);}catch(e){er.hidden=false;er.textContent='Could not save. Check your internet and try again.';}};};draw();}
-function startDesk(user){const email=user.email?String(user.email).toLowerCase():(user.phoneNumber||'');FB.user=user;FB.admin=ADMINS.includes(email);gateScreen('');if(FB.admin&&!location.hash.slice(1))S.view='admin';
+function startDesk(user){if(ADMINS.includes(String(user.email||'').toLowerCase()))setTimeout(()=>{try{window.stageApp&&window.stageApp();}catch(e){}},3000);const email=user.email?String(user.email).toLowerCase():(user.phoneNumber||'');FB.user=user;FB.admin=ADMINS.includes(email);gateScreen('');if(FB.admin&&!location.hash.slice(1))S.view='admin';
  const rf=document.querySelector('.railfoot');if(rf&&!document.getElementById('whoami')){const w=document.createElement('div');w.id='whoami';w.innerHTML=`<button class="btn link" data-nav="profile">${icon('circle-user-round')}<span>${esc(S.profile?.name||email)}</span></button>`;rf.after(w);}
  if(typeof render==='function'&&S.loaded)render(true);gateOpen();}
 firebase.auth().onAuthStateChanged(async user=>{
@@ -2245,7 +2245,7 @@ function closeLeadPop(){if(history.state&&history.state.rd&&history.state.m){his
    staging account type). Collected rows stay in its review queue; "Add to desk" writes the lead into THIS desk. */
 const STAGE_CFG={apiKey:'AIzaSyC_TumyVxhK1uAroG7ZLrGCabMHHoF6z2s',appId:'1:1802309642:web:492fa9c354f610b8328ff3',authDomain:'trustkeyper-rental-staging.firebaseapp.com',messagingSenderId:'1802309642',projectId:'trustkeyper-rental-staging',storageBucket:'trustkeyper-rental-staging.firebasestorage.app'};
 let STAGE=null,STAGE_READY=false;const SG={mode:'in',email:'',msg:'',kind:'',busy:false};
-window.stageApp=function(){if(!STAGE){STAGE=firebase.initializeApp(STAGE_CFG,'collector');STAGE.auth().onAuthStateChanged(()=>{STAGE_READY=true;if(S.view==='discovery')render(true);});}return STAGE;};
+window.stageApp=function(){if(!STAGE){STAGE=firebase.initializeApp(STAGE_CFG,'collector');STAGE.auth().onAuthStateChanged(()=>{STAGE_READY=true;if(S.view==='discovery')render(true);setTimeout(()=>collectorSync(true),4000);});}return STAGE;};
 function collectorGate(){const a=window.stageApp().auth();if(!STAGE_READY)return '<p class="loading">Connecting to the collector…</p>';const u=a.currentUser;
  if(u&&u.emailVerified)return '';
  const m=SG.mode,em=SG.email||(FB.user?.email||'');
@@ -2269,12 +2269,32 @@ async function deskImportDiscovery(r){const c=r.verification?.contact?.phone?r.v
  if(!/^[6-9]\d{9}$/.test(ph))throw new Error('This record has no usable mobile number, so it cannot be added.');
  const kind=r.kind==='property'?'owner':'tenant';const ex=S.leads.find(l=>l.discoveryId===r.id)||S.leads.find(l=>l.kind===kind&&String(l.phone||'').replace(/\D/g,'').slice(-10)===ph&&(kind==='tenant'||!r.unit||String(l.unit||'')===String(r.unit)));
  if(ex)return ex.id;
- const amt=kind==='owner'?r.rent:r.budget;const l=newLead(kind);
+ const amt=kind==='owner'?r.rent:r.budget;const l=newLead(kind);const txt=[r.title,r.description,c.name].join(' ');const broker=/\b(broker(age)?|agent|commission|realtor|consultant|property dealer|real estate)\b/i.test(txt)&&!/\b(no|without|zero)\s+(broker(age)?|commission)\b/i.test(txt);if(broker){l.isBroker=true;l.posterType='agent';}else{l.posterType='owner_or_tenant';}
  Object.assign(l,{name:String(c.name||'').slice(0,80),phone:ph,society:r.society||'',locality:r.location?.locality||'',unit:r.unit||'',requirement:[r.bhk&&(r.bhk+(/bhk|rk/i.test(r.bhk)?'':' BHK')),r.furnishing,r.scope].filter(Boolean).join(' '),
   amountText:amt?'₹'+Number(amt).toLocaleString('en-IN'):'',source:'Facebook leads · '+(r.sourceName||'collector'),sourceUrl:r.sourceUrl||'',notes:String(r.description||'').slice(0,1500),discoveryId:r.id,listedAt:r.listedAt||null,
   contactBasis:c.basis||'published_enquiry'});
  const ok=await writeLead(l,{});if(ok===false)throw new Error('Could not save to the desk.');return l.id;}
 window.deskImportDiscovery=deskImportDiscovery;
+/* Every collected lead with a usable mobile number goes straight into Tenants, Properties or Brokers.
+   Leads without a number never come here: the collector does not save them, and this import refuses them too. */
+const AUTOIMP=new Set();
+/* Background pull: while an admin has the desk open and is signed in to the collector, every 30 minutes
+   read all discovered areas' records and add the phone-qualified ones to the desk. */
+let COLLECT_SYNC_AT=0,COLLECT_SYNC_BUSY=false;
+async function collectorSync(force){if(COLLECT_SYNC_BUSY||!FB.admin||S.viewAs||!S.loaded)return;const u=window.stageApp().auth().currentUser;if(!u||!u.emailVerified)return;
+ if(!force&&Date.now()-COLLECT_SYNC_AT<30*60000)return;COLLECT_SYNC_BUSY=true;COLLECT_SYNC_AT=Date.now();
+ const call=d=>window.stageApp().functions('asia-south1').httpsCallable('areaDiscovery',{timeout:120000})(d).then(r=>r.data);
+ try{let cur,areas=[];do{const p=await call({action:'discoveredAreas',...(cur?{cursor:cur}:{})});areas.push(...(p.areas||[]));cur=p.nextCursor;}while(cur);
+  const seen=new Set();for(const a of areas){if(seen.has(a.location.key))continue;seen.add(a.location.key);let c2;let pages=0;do{const p=await call({action:'list',location:a.location,...(c2?{cursor:c2}:{})});await window.deskAutoImport(p.records||[]);c2=p.nextCursor;pages++;}while(c2&&pages<20);}
+ }catch(e){console.warn('collector sync',e);}finally{COLLECT_SYNC_BUSY=false;}}
+setInterval(()=>collectorSync(false),5*60000);
+window.deskAutoImport=async function(records){if(!FB.admin||S.viewAs)return;let n=0;
+ for(const r of records||[]){if(!r||AUTOIMP.has(r.id))continue;const v=r.verification;
+  if(v?.decision==='rejected'||['rented','not_looking'].includes(v?.availability))continue;
+  const c=v?.contact?.phone?v.contact:(r.contact||{});if(!/^[6-9]\d{9}$/.test(String(c.phone||'').replace(/\D/g,'').slice(-10)))continue;
+  if(S.leads.some(l=>l.discoveryId===r.id)){AUTOIMP.add(r.id);continue;}
+  AUTOIMP.add(r.id);try{const before=S.leads.length;const id=await deskImportDiscovery(r);r.deskLeadId=id;if(S.byId.get(id)?.discoveryId===r.id||S.leads.length>before)n++;}catch(e){AUTOIMP.delete(r.id);}}
+ if(n)toast(n+' new Facebook lead'+(n>1?'s':'')+' added to Tenants / Properties / Brokers.');};
 
 function goLead(id){const l=S.byId.get(id);if(!l)return;saveNav();if(S.modal?.type==='leadpop')S.modal=null;renderLayer();S.view=isBroker(l)?'brokers':l.kind==='owner'?'properties':'tenants';S.tab='all';S.onlyClosed=l.status==='closed';S.query=phone(l.phone)||l.name||'';S.source='all';S.contact='all';window.scrollTo(0,0);render(true);pushNav();setTimeout(()=>{const el=document.querySelector(`#main [data-card="${CSS.escape(id)}"]`);el?.scrollIntoView({block:'start'});window.scrollBy(0,-12);saveNav();if(el){el.classList.add('jumped');setTimeout(()=>el.classList.remove('jumped'),1800);}},60);}
 /* ===== Profile ===== */

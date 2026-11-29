@@ -354,6 +354,7 @@
     ]);
     const records = append ? [...D.records, ...page.records] : page.records;
     D.records = [...new Map(records.map(r => [r.id, r])).values()];
+    if (window.deskAutoImport) window.deskAutoImport(D.records);
     D.nextCursor = page.nextCursor; D.jobs = history.jobs;
     const active = D.jobs.find(j => j.id === D.activeCollectionId);
     if (active) collectionFeedback(active);
