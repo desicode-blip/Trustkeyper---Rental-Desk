@@ -641,6 +641,8 @@ a.brand{color:inherit;text-decoration:none;cursor:pointer;border-radius:12px}a.b
 .hmnote{margin-top:10px;display:flex;flex-direction:column;gap:8px;cursor:default}.hmnote textarea{font:inherit;font-size:15px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;resize:vertical;min-height:72px}.hmnote textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--green-soft)}
 .leadpop{max-width:min(1100px,calc(100vw - 32px))!important;width:min(1100px,calc(100vw - 32px))!important}.leadpop .mhead{align-items:flex-start;gap:12px}.leadpop .mhead h2{margin:0}.leadpop .mhead .place{margin:2px 0 0}.leadpop [data-card]{margin:0;box-shadow:none;flex:0 0 auto;overflow:visible}
 html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open body{padding-right:var(--sbw,0px)}.overlay,.modal{overscroll-behavior:contain}
+.cgate{max-width:640px}.cgate h1{margin:0 0 6px}.cgate h2{font-size:18px;margin:22px 0 4px}.cgsteps{display:grid;gap:8px;margin:16px 0}.cgsteps>div{display:flex;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px}.cgsteps b{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--green-soft);color:var(--accent);flex:none}.cgate .aform{display:grid;gap:10px;max-width:420px;margin-top:10px}.cgate .authtabs{margin-top:10px}
+.cbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin-bottom:14px;font-size:14px}.cbar svg{width:16px;height:16px;color:var(--accent)}.cbar span{flex:1}
 </style>
 </head>
 <body>
@@ -659,6 +661,8 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-firestore-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-storage-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
+<link rel="stylesheet" href="/discovery.css">
+<script src="/discovery.js"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
@@ -831,7 +835,7 @@ function leadWorksets(leads,now){const workLeads=leads.filter(l=>leadStage(l)!==
 
 /* ===== Desk state ===== */
 const S={sort:'newest',kindFilter:'all',leads:[],byId:new Map(),loaded:false,view:location.hash.replace('#','')||'today',tab:'incomplete',query:'',source:'all',contact:'all',drafts:{},attempt:{},toast:null,helpersOpen:false,dirtyRender:false,db:null,canWrite:true,stale:false};
-const VIEWS=['admin','today','matches','tenants','properties','brokers','followups','helpers','profile','deleted'];
+const VIEWS=['discovery','admin','today','matches','tenants','properties','brokers','followups','helpers','profile','deleted'];
 /* UI words only. Lead data (names, notes, societies) is never translated. */
 const I18N={hi:{
 'Matches':'मैच','Tenants':'किरायेदार','Properties':'प्रॉपर्टी','Brokers':'ब्रोकर','Follow-ups':'फॉलो-अप','Help & feedback':'मदद और सुझाव',"Today's work":'आज का काम','Profile':'प्रोफ़ाइल',
@@ -940,7 +944,7 @@ async function removeLead(lead){try{await S.db.doc('leads/'+docKey(lead.id)).del
 /* ===== Rendering ===== */
 function sameCards(){try{const html=listView(computed());const want=[...html.matchAll(/data-card="([^"]+)"/g)].map(m=>m[1]).join('|');const have=[...document.querySelectorAll('#main [data-card]')].map(e=>e.dataset.card).join('|');return want===have;}catch(e){return false;}}
 function renderNav(){const c=computed();document.getElementById('nav').innerHTML=navHtml(c);}
-function navHtml(c){return [['today',"Today's work",'sun'],['matches','Matches','list-checks'],['tenants','Tenants','users'],['properties','Properties','building-2'],['brokers','Brokers','briefcase'],['followups','Follow-ups','calendar'],['helpers','Help & feedback','message-square-heart'],['profile','Profile','circle-user-round'],['admin','Admin','shield-check']].filter(([id])=>id!=='admin'||FB.admin).map(([id,label,ic])=>`<button data-nav="${id}" ${S.view===id?'aria-current="page"':''}>${icon(ic)}${label}${c.counts[id]?`<b>${c.counts[id]}</b>`:''}</button>`).join('');}
+function navHtml(c){return [['today',"Today's work",'sun'],['matches','Matches','list-checks'],['tenants','Tenants','users'],['properties','Properties','building-2'],['brokers','Brokers','briefcase'],['followups','Follow-ups','calendar'],['helpers','Help & feedback','message-square-heart'],['profile','Profile','circle-user-round'],['discovery','Facebook leads','radar'],['admin','Admin','shield-check']].filter(([id])=>!['admin','discovery'].includes(id)||FB.admin).map(([id,label,ic])=>`<button data-nav="${id}" ${S.view===id?'aria-current="page"':''}>${icon(ic)}${label}${c.counts[id]?`<b>${c.counts[id]}</b>`:''}</button>`).join('');}
 function moreCards(){const m=document.querySelector('#main [data-more]');const rows=S.pageRows||[];if(!m||S.limit>=rows.length)return;const from=S.limit;S.limit=Math.min(rows.length,S.limit+20);const html=rows.slice(from,S.limit).map((l,i)=>(from+i===S.sentFrom?sentDivider(rows.length-S.sentFrom):'')+card(l,{queue:S.tab==='incomplete',serial:from+i+1})).join('');const box=m.previousElementSibling;box.insertAdjacentHTML('beforeend',html);fixIcons();if(S.limit>=rows.length)m.remove();else watchMore();}
 let MOREOBS=null;function watchMore(){const m=document.querySelector('#main [data-more]');if(MOREOBS)MOREOBS.disconnect();if(!m)return;MOREOBS=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting))(window.requestIdleCallback||setTimeout)(moreCards);},{rootMargin:'1500px'});MOREOBS.observe(m);}
 /* Keep the page still when something is pressed: remember where the pressed control (or the card in view) sits, and put it back there after any redraw. */
@@ -962,12 +966,14 @@ function render(force){
  else if(S.view==='today')m.innerHTML=todayView(c);
  else if(S.view==='profile')m.innerHTML=profileView();
  else if(S.view==='admin'&&FB.admin&&!S.viewAs)m.innerHTML=adminView();
+ else if(S.view==='discovery'&&FB.admin&&!S.viewAs)m.innerHTML=collectorGate()||collectorBar()+window.AreaDiscovery.view();
  else m.innerHTML=listView(c);
  if(S.viewAs||billBanner())m.insertAdjacentHTML('afterbegin',viewAsBar()+billBanner());
  renderLayer();
  fixIcons();
  watchMore();
  window.scrollTo(0,y);putAnchor(anc);
+ if(S.view==='discovery'&&FB.admin&&!S.viewAs&&!collectorGate())try{window.AreaDiscovery.onRender();}catch(e){console.warn(e);}
 }
 /* Society -> area. Built-in list for West Hyderabad societies we see often; the desk also learns from areas the team types in (config/societyAreas). */
 const AREA_MAP={'prestige high fields':'Nanakramguda / Gachibowli','prestige highfield':'Nanakramguda / Gachibowli','aparna zenon':'Nanakramguda / Gachibowli','asbl spectra':'Nanakramguda / Financial District','sumadhura olympus':'Nanakramguda / Financial District','golf edge':'Nanakramguda / Financial District','golfedge':'Nanakramguda / Financial District','golf view':'Nanakramguda','vasavi gp trends':'Nanakramguda','mantri':'Nanakramguda','ace atlantis':'Khajaguda','fountainhead':'Khajaguda','smondo':'Gachibowli','my home vihanga':'Gachibowli','sumadhura horizon':'Kondapur (Masjid Banda)','bollineni bion':'Kondapur','my home mangala':'Kondapur','my home bhooja':'Raidurg / Hitec City','my home avatar':'Narsingi','rajapushpa provincia':'Narsingi','rajapushpa atria':'Kokapet','gem nakshatra':'Kokapet','prestige tranquil':'Kokapet','my home tridasa':'Tellapur','mayfair':'Tellapur','eipl cornerstone':'Puppalaguda','alkapur':'Manikonda / Puppalaguda','aparna sarovar':'Nallagandla'};
@@ -1677,6 +1683,12 @@ document.addEventListener('click',async e=>{
  const act=b.dataset.act,id=b.dataset.id,l=id?S.byId.get(id):null;
  if(act==='closemodal'){if(S.modal?.type==='leadpop'){closeLeadPop();return;}keepAdd();S.modal=null;renderLayer();return;}
  if(act==='lpfull'){goLead(b.dataset.id);return;}
+ if(act==='golead'&&b.dataset.id){S.byId.has(b.dataset.id)?openLeadPop(b.dataset.id):toast('That lead is not on this desk.');return;}
+ if(act==='sgmode'){SG.email=document.getElementById('sgemail')?.value||SG.email;SG.mode=b.dataset.k;SG.msg='';render(true);return;}
+ if(act==='sgforgot'){const e=(document.getElementById('sgemail')?.value||'').trim();if(!/^\S+@\S+\.\S+$/.test(e)){SG.msg='Type your email first, then tap Forgot password.';SG.kind='bad';render(true);return;}try{await window.stageApp().auth().sendPasswordResetEmail(e);}catch(x){}SG.email=e;SG.msg='If this email has a collector account, a reset link is on its way.';SG.kind='good';render(true);return;}
+ if(act==='sgverified'){const u=window.stageApp().auth().currentUser;if(u){await u.reload();if(u.emailVerified){await u.getIdToken(true);SG.msg='';}else{SG.msg='Not confirmed yet. Open the link in your email.';SG.kind='bad';}}render(true);return;}
+ if(act==='sgresend'){try{await window.stageApp().auth().currentUser.sendEmailVerification();SG.msg='Sent. Check your inbox.';SG.kind='good';}catch(x){SG.msg='Wait a minute before sending again.';SG.kind='bad';}render(true);return;}
+ if(act==='sgout'){await window.stageApp().auth().signOut();SG.msg='';render(true);return;}
  if(act==='fbmic'){fbStartStop();return;}
  if(act==='golead'){goLead(id);return;}
  if(act==='viewas'){setViewAs(b.dataset.email);return;}
@@ -2227,6 +2239,43 @@ let navScrollT=0;addEventListener('scroll',()=>{clearTimeout(navScrollT);navScro
 addEventListener('popstate',e=>{const s=e.state;if(s&&s.rd){applyNav(s);return;}const v=location.hash.replace('#','');applyNav({v:VIEWS.includes(v)?v:'today',y:0});});
 function openLeadPop(id){if(!S.byId.has(id))return;saveNav();S.modal={type:'leadpop',id};renderLayer();pushNav();}
 function closeLeadPop(){if(history.state&&history.state.rd&&history.state.m){history.back();return;}S.modal=null;renderLayer();}
+
+/* ===== Facebook leads: Ajay's collector (handoff 28 Nov 2026). The collector backend lives in the staging
+   project trustkeyper-rental-staging; we sign in to it with a separate Firebase app (email + password, the
+   staging account type). Collected rows stay in its review queue; "Add to desk" writes the lead into THIS desk. */
+const STAGE_CFG={apiKey:'AIzaSyC_TumyVxhK1uAroG7ZLrGCabMHHoF6z2s',appId:'1:1802309642:web:492fa9c354f610b8328ff3',authDomain:'trustkeyper-rental-staging.firebaseapp.com',messagingSenderId:'1802309642',projectId:'trustkeyper-rental-staging',storageBucket:'trustkeyper-rental-staging.firebasestorage.app'};
+let STAGE=null,STAGE_READY=false;const SG={mode:'in',email:'',msg:'',kind:'',busy:false};
+window.stageApp=function(){if(!STAGE){STAGE=firebase.initializeApp(STAGE_CFG,'collector');STAGE.auth().onAuthStateChanged(()=>{STAGE_READY=true;if(S.view==='discovery')render(true);});}return STAGE;};
+function collectorGate(){const a=window.stageApp().auth();if(!STAGE_READY)return '<p class="loading">Connecting to the collector…</p>';const u=a.currentUser;
+ if(u&&u.emailVerified)return '';
+ const m=SG.mode,em=SG.email||(FB.user?.email||'');
+ if(u&&!u.emailVerified)return `<section class="cgate"><h1>Facebook leads</h1><p class="gatemsg">Confirm your collector email: we sent a link to <b>${esc(u.email)}</b>. Open it, then tap the button.</p><div class="row"><button class="btn primary" data-act="sgverified">I've confirmed it</button><button class="btn" data-act="sgresend">Send the link again</button><button class="btn link" data-act="sgout">Use another email</button></div>${SG.msg?`<p class="gatemsg ${SG.kind}">${esc(SG.msg)}</p>`:''}</section>`;
+ return `<section class="cgate"><h1>Facebook leads</h1><p class="sub">Collect rental posts from Facebook and portals for an area, review them, and add the good ones to this desk.</p>
+ <div class="cgsteps"><div><b>1</b><span>Sign in to the collector (one time)</span></div><div><b>2</b><span>Add the Rental Desk extension to Chrome</span></div><div><b>3</b><span>Log in to Facebook in this Chrome</span></div></div>
+ <h2>Sign in to the collector</h2><p class="place">The collector runs in TrustKeyper's staging project with its own email and password. Use your invited email${FB.user?.email?` (<b>${esc(FB.user.email)}</b>)`:''}.</p>
+ <div class="authtabs" role="tablist"><button role="tab" class="${m==='in'?'on':''}" data-act="sgmode" data-k="in">Log in</button><button role="tab" class="${m==='up'?'on':''}" data-act="sgmode" data-k="up">Create collector account</button></div>
+ <form id="sgform" class="aform" novalidate><label class="field"><span class="lab">Email</span><input id="sgemail" type="email" autocomplete="username" value="${esc(em)}"></label>
+ <label class="field"><span class="lab">Password</span><input id="sgpass" type="password" autocomplete="${m==='up'?'new-password':'current-password'}" placeholder="${m==='up'?'At least 8 characters':'Collector password'}"></label>
+ <button class="btn primary" type="submit" ${SG.busy?'disabled':''}>${SG.busy?'Please wait…':m==='up'?'Create account':'Log in'}</button>${m==='in'?'<button type="button" class="btn link" data-act="sgforgot">Forgot password?</button>':''}</form>
+ ${SG.msg?`<p class="gatemsg ${SG.kind}">${esc(SG.msg)}</p>`:''}</section>`;}
+function collectorBar(){const u=window.stageApp().auth().currentUser;return `<div class="cbar">${icon('plug-zap')}<span>Collector: <b>${esc(u?.email||'')}</b> · staging backend</span><button class="btn link" data-act="sgout">Sign out of collector</button></div>`;}
+document.addEventListener('submit',async ev=>{if(ev.target.id!=='sgform')return;ev.preventDefault();const e=document.getElementById('sgemail').value.trim().toLowerCase(),pw=document.getElementById('sgpass').value;SG.email=e;
+ if(!/^\S+@\S+\.\S+$/.test(e)){SG.msg='Type a full email address.';SG.kind='bad';render(true);return;}if(pw.length<(SG.mode==='up'?8:1)){SG.msg=SG.mode==='up'?'Choose a password with at least 8 characters.':'Type your password.';SG.kind='bad';render(true);return;}
+ SG.busy=true;SG.msg='';render(true);const a=window.stageApp().auth();
+ try{if(SG.mode==='up'){const r=await a.createUserWithEmailAndPassword(e,pw);await r.user.sendEmailVerification();}else await a.signInWithEmailAndPassword(e,pw);}
+ catch(x){const c=x&&x.code||'';SG.msg=c==='auth/email-already-in-use'?'This email already has a collector account. Log in instead.':/wrong-password|invalid-credential|user-not-found|invalid-login/.test(c)?'Email or password is not right. Try again, or tap Forgot password.':c==='auth/too-many-requests'?'Too many tries. Wait a few minutes.':c==='auth/operation-not-allowed'?'The collector does not allow this sign-in. Ask Ajay.':'Could not sign in: '+(x.message||c);SG.kind='bad';}
+ SG.busy=false;render(true);});
+async function deskImportDiscovery(r){const c=r.verification?.contact?.phone?r.verification.contact:(r.contact||{});const ph=String(c.phone||'').replace(/\D/g,'').slice(-10);
+ if(!/^[6-9]\d{9}$/.test(ph))throw new Error('This record has no usable mobile number, so it cannot be added.');
+ const kind=r.kind==='property'?'owner':'tenant';const ex=S.leads.find(l=>l.discoveryId===r.id)||S.leads.find(l=>l.kind===kind&&String(l.phone||'').replace(/\D/g,'').slice(-10)===ph&&(kind==='tenant'||!r.unit||String(l.unit||'')===String(r.unit)));
+ if(ex)return ex.id;
+ const amt=kind==='owner'?r.rent:r.budget;const l=newLead(kind);
+ Object.assign(l,{name:String(c.name||'').slice(0,80),phone:ph,society:r.society||'',locality:r.location?.locality||'',unit:r.unit||'',requirement:[r.bhk&&(r.bhk+(/bhk|rk/i.test(r.bhk)?'':' BHK')),r.furnishing,r.scope].filter(Boolean).join(' '),
+  amountText:amt?'₹'+Number(amt).toLocaleString('en-IN'):'',source:'Facebook leads · '+(r.sourceName||'collector'),sourceUrl:r.sourceUrl||'',notes:String(r.description||'').slice(0,1500),discoveryId:r.id,listedAt:r.listedAt||null,
+  contactBasis:c.basis||'published_enquiry'});
+ const ok=await writeLead(l,{});if(ok===false)throw new Error('Could not save to the desk.');return l.id;}
+window.deskImportDiscovery=deskImportDiscovery;
+
 function goLead(id){const l=S.byId.get(id);if(!l)return;saveNav();if(S.modal?.type==='leadpop')S.modal=null;renderLayer();S.view=isBroker(l)?'brokers':l.kind==='owner'?'properties':'tenants';S.tab='all';S.onlyClosed=l.status==='closed';S.query=phone(l.phone)||l.name||'';S.source='all';S.contact='all';window.scrollTo(0,0);render(true);pushNav();setTimeout(()=>{const el=document.querySelector(`#main [data-card="${CSS.escape(id)}"]`);el?.scrollIntoView({block:'start'});window.scrollBy(0,-12);saveNav();if(el){el.classList.add('jumped');setTimeout(()=>el.classList.remove('jumped'),1800);}},60);}
 /* ===== Profile ===== */
 function profileView(){const p=S.profile||{},u=FB.user;const how=(u?.providerData||[]).map(x=>x.providerId==='password'?'Email and password':x.providerId==='google.com'?'Google':x.providerId).join(', ');

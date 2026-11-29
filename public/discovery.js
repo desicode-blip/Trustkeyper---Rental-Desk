@@ -1,0 +1,768 @@
+/* Area discovery (Ajay's collector, handoff 28 Nov 2026), wired into rentaldesk.trustkeyper.com.
+   Changes from the handoff copy: the callable runs on the staging collector app (window.stageApp),
+   and 'Add to desk' also creates the lead in THIS desk (window.deskImportDiscovery). */
+(() => {
+  'use strict';
+  const D = {catalog: null, loading: false, busy: '', error: '', notice: '',
+    stateCode: 'TS', city: '', locality: '', location: null, sources: [],
+    records: [], jobs: [], activeCollectionId: null, nextCursor: null, kind: 'all', sourceFilter: 'all',
+    importSource: 'other', reference: '', authorized: false, media: false, rows: null,
+    filename: '', importResult: null, places: [], showImages: false, timer: null,
+    reviewId: null, reviewDrafts: {}, duplicateResults: {}, captureOpen: false,
+    browserReady: false, browserBusy: false, browserNotice: '', browserChecked: false, browserVersion: '', browserStop: false,
+    facebookGroups: [], groupLocation: null, groupDirty: false, groupNotice: '', groupUrlDraft: '', groupManaging: false, groupStop: false,
+    watches: [], watchNotice: '', areas: [], areaResults: [], areaNotice: '', areaBusy: false, areaStop: false,
+    post: {sourceId: 'facebook', sourceUrl: '', text: '', kind: '', listedAt: '', authorized: false, reference: ''}, postPreview: null};
+  const e = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const redraw = () => { if (S.view === 'discovery') render(true); };
+  const label = id => D.catalog?.sources.find(s => s.id === id)?.name || id;
+  const agentChannel = 'rentaldesk-browser-agent-v1', agentRequests = new Map();
+  window.addEventListener('message', event => {
+    if (event.source !== window || event.origin !== location.origin || event.data?.channel !== agentChannel) return;
+    if (event.data.direction === 'ready') {D.browserReady = true; D.browserVersion = event.data.version || ''; redraw(); return;}
+    if (event.data.direction !== 'response') return;
+    const pending = agentRequests.get(event.data.id);
+    if (!pending) return;
+    clearTimeout(pending.timer); agentRequests.delete(event.data.id);
+    if (event.data.error) pending.reject(new Error(event.data.error)); else pending.resolve(event.data);
+  });
+  function agentRequest(action, location, timeout = 90000, options = {}) {
+    return new Promise((resolve, reject) => {
+      const id = crypto.randomUUID();
+      const timer = setTimeout(() => {agentRequests.delete(id); reject(new Error('The browser agent did not respond. Check that the extension is installed in this Chrome profile.'));}, timeout);
+      agentRequests.set(id, {resolve, reject, timer});
+      window.postMessage({channel: agentChannel, direction: 'request', id, action, location, scope: D.catalog?.browserScope, ...options}, window.location.origin);
+    });
+  }
+  async function collectInBrowser(location, groups = [], options = {}) {
+    if (D.browserBusy) return;
+    D.browserBusy = true; D.browserStop = false; D.browserNotice = 'Searching public Facebook posts and discovering local rental groups…'; redraw();
+    let sessionId, done = false, totals = {created: 0, updated: 0, rejected: 0, withoutContact: 0}, batches = 0, segments = 0, failure = '', stopReason = '', resumable = false;
+    try {
+      do {
+        const {result} = await agentRequest(sessionId ? 'continue' : 'collect', location, 90000, {sessionId, groups, daily: options.daily === true});
+        sessionId = result.sessionId; done = result.done !== false; stopReason = result.stopReason || ''; batches++;
+        if (result.groupObservations?.length) {
+          const observed = await call({action: 'observeFacebookGroups', location, groups: result.groupObservations});
+          if (D.groupLocation?.key === location.key) D.facebookGroups = observed.groups;
+        }
+        const imported = await call({action: 'captureBrowser', location, posts: result.posts || [], coverage: result.coverage || [],
+          observedAt: result.observedAt || new Date().toISOString(), requestId: 'browser-' + (result.batchId || crypto.randomUUID()), runId: sessionId, partial: result.partial === true,
+          permission: {authorized: true, reference: 'Admin requested visible rental posts from public sources and explicitly selected joined groups for this exact area.', mediaRightsConfirmed: false}});
+        for (const key of ['created', 'updated', 'rejected', 'withoutContact']) totals[key] += imported[key] || 0;
+        if (result.batchId) await agentRequest('ack', location, 15000, {sessionId, batchId: result.batchId, daily: options.daily === true});
+        resumable = result.resumable === true;
+        D.browserNotice = `Facebook: ${totals.created} new records · ${totals.updated} refreshed · ${totals.rejected} outside-area, ambiguous or invalid posts excluded.`;
+        if (totals.withoutContact) D.browserNotice += ` ${totals.withoutContact} excluded because no usable contact number was supplied.`;
+        if (result.progress) D.browserNotice += ` ${result.progress.groupsDiscovered} groups discovered · ${result.progress.routesChecked} searches/feeds checked · ${result.progress.postsRead} unique posts read.`;
+        const access = (result.coverage || []).filter(c => !['collected', 'checked', 'scanning'].includes(c.status)).map(c => c.message || c.status).slice(0, 3).join(' ');
+        if (access) D.browserNotice += ' ' + access;
+        if (done) D.browserNotice += resumable ? ' Progress saved. More source results remain; continue the saved scan.' : result.stopReason === 'run_limit' ? ' Search limit reached; coverage remains partial.' : ' Visible search finished; Facebook coverage remains partial.';
+        else D.browserNotice += D.browserStop ? ' Stopping after this batch.' : ' Continuing through public posts, discovered groups and their feeds…';
+        await refresh(); redraw();
+        if (done && resumable && options.backfill && !D.browserStop && !['login_required', 'access_blocked', 'owner_closed'].includes(stopReason) && ++segments < 6) {sessionId = null; done = false; batches = 0;}
+      } while (!done && !D.browserStop && batches < 24);
+      if (!done) D.browserNotice += ' Stopped; records already collected were saved.';
+    } catch (error) {failure = error.message; D.browserNotice = 'Facebook browser collection: ' + error.message;}
+    finally {if (sessionId && !done) await agentRequest(queueCapable() ? 'pause' : 'cancel', location, 10000, {sessionId, daily: options.daily === true}).catch(() => {}); D.browserBusy = false; redraw();}
+    return {...totals, status: failure || ['login_required', 'access_blocked'].includes(stopReason) ? 'failed' : 'completed_with_gaps',
+      message: failure || D.browserNotice, pendingGroups: D.facebookGroups.filter(g => g.selected && g.membership === 'pending').length};
+  }
+  const groupCapable = () => D.browserReady && (Number(D.browserVersion.split('.')[0]) > 0 || Number(D.browserVersion.split('.')[0]) === 0 && Number(D.browserVersion.split('.')[1]) >= 3);
+  const queueCapable = () => D.browserReady && (Number(D.browserVersion.split('.')[0]) > 0 || Number(D.browserVersion.split('.')[1]) >= 4);
+  const headerCapable = () => queueCapable() && (Number(D.browserVersion.split('.')[0]) > 0 || Number(D.browserVersion.split('.')[1]) > 4 || Number(D.browserVersion.split('.')[2]) >= 1);
+  function groupJoinMatch(group, area) {
+    const fold = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const name = ' ' + fold(group.name) + ' ', city = fold(area.city).replace(/^new /, '');
+    const local = fold(area.locality.split(',').at(-1)).replace(/\s+phase\s+(?:\d+|iii)$/, '');
+    return Boolean(local && local !== city && name.includes(' ' + local + ' ')) || Boolean(city && name.includes(' ' + city + ' ') && /\b(?:rent(?:al|als|s)?|flats?|flatmates?|rooms?|roommates?|housing|property|properties|accommodation|pg|paying guest|to let)\b/.test(name));
+  }
+  async function loadFacebookGroups(location) {
+    if (D.groupLocation?.key !== location.key) {
+      D.facebookGroups = (await call({action: 'facebookGroups', location})).groups;
+      D.groupLocation = location; D.groupDirty = false;
+    }
+    return D.facebookGroups;
+  }
+  async function saveFacebookGroupSelection(location) {
+    if (D.groupDirty) {
+      D.facebookGroups = (await call({action: 'selectFacebookGroups', location, urls: D.facebookGroups.filter(g => g.selected).map(g => g.url)})).groups;
+      D.groupDirty = false;
+    }
+    return D.facebookGroups.filter(g => g.selected).map(g => ({url: g.url, name: g.name}));
+  }
+  async function manageFacebookGroups(action) {
+    if (D.browserBusy) {D.error = 'Finish the Facebook search before managing group membership.'; redraw(); return;}
+    if (!groupCapable()) {D.error = 'Reload the browser companion and refresh this page. Group joining needs version 0.3.0 or later.'; redraw(); return;}
+    if (action === 'discoverAndJoin' && !queueCapable()) {D.error = 'Reload the browser companion to version 0.4.0 and refresh staging to process all matching groups with saved progress.'; redraw(); return;}
+    if (['joinGroups', 'discoverAndJoin'].includes(action) && !headerCapable()) {D.error = 'Reload the browser companion to version 0.4.1 and refresh staging for the corrected Facebook group header reader.'; redraw(); return;}
+    D.groupManaging = true; D.groupStop = false;
+    await task(action === 'discoverGroups' ? 'Finding Facebook groups…' : action === 'joinGroups' ? 'Requesting selected group memberships…' : 'Checking selected group memberships…', async () => {
+      const {location} = await call({action: 'resolve', location: currentLocation()}); D.city = location.city; D.locality = location.locality;
+      await loadFacebookGroups(location);
+      if (action === 'discoverGroups' || action === 'addGroup' || action === 'discoverAndJoin') {
+        let specific;
+        if (action === 'addGroup') {
+          let url; try {url = new URL(D.groupUrlDraft.trim());} catch {throw new Error('Paste a Facebook group URL.');}
+          if (url.protocol !== 'https:' || url.hostname !== 'www.facebook.com' || url.username || url.password || !/^\/groups\/[\w.-]+\/?$/.test(url.pathname)) throw new Error('Use a Facebook group URL, not a profile or post.');
+          specific = [{url: url.origin + url.pathname, name: 'Selected group'}];
+        }
+        let result, matching = new Set(), discoveryBatches = 0;
+        do {
+          ({result} = await agentRequest(specific ? 'inspectGroups' : 'discoverGroups', location, 90000, {groups: specific}));
+          D.facebookGroups = (await call({action: 'observeFacebookGroups', location, groups: result.groups || []})).groups;
+          for (const group of result.groups || []) if (groupJoinMatch(group, location)) matching.add(group.url);
+          if (result.batchId) await agentRequest('ackDiscovery', location, 15000, {batchId: result.batchId});
+          D.groupNotice = `${D.facebookGroups.length} groups saved. ${result.resumable ? 'Discovery progress saved; more results remain.' : result.done === false ? 'Continuing through matching group results…' : 'Visible group search finished.'}`; redraw();
+        } while (!specific && !D.groupStop && result.done === false && ++discoveryBatches < 24);
+        if (D.groupStop) {D.groupNotice = 'Group discovery paused. Saved groups and discovery progress were kept.'; return;}
+        if (specific) D.groupUrlDraft = '';
+        D.groupNotice = `${D.facebookGroups.length} matching groups found. Select the groups to join or collect from.` + (result.message ? ' ' + result.message : '');
+        if (action !== 'discoverAndJoin') return;
+        if (result.blocked || result.requiresAction) throw new Error(result.message || 'Facebook needs your attention before joining groups.');
+        // This named button explicitly requests joining the discovered matching set.
+        const eligible = new Set([...D.facebookGroups.filter(g => g.selected || groupJoinMatch(g, location)).map(g => g.url), ...matching]);
+        if (!eligible.size) throw new Error('No matching rental or local community groups were found. Review the discovered groups before selecting them.');
+        D.facebookGroups = D.facebookGroups.map(g => ({...g, selected: eligible.has(g.url)}));
+        D.groupDirty = true; action = 'joinGroups';
+        D.watches = (await call({action: 'saveDailyWatch', location, sources: [...new Set([...D.sources, 'facebook'])], enabled: true})).watches;
+        await rememberArea(location, [...new Set([...D.sources, 'facebook'])]);
+        D.watchNotice = 'This area is saved for daily collection at 9:00 AM India time.';
+      }
+      {
+        const chosen = await saveFacebookGroupSelection(location);
+        if (action === 'save') {D.groupNotice = 'Selected groups saved. Search this area will include them after access is confirmed.'; return;}
+        if (!chosen.length) throw new Error('Select at least one group first.');
+        let needsAttention = false;
+        for (let index = 0; index < chosen.length; index += 3) {
+          if (D.groupStop) {needsAttention = true; D.groupNotice += ' Group requests paused. Remaining groups stay selected for the next explicit join action.'; break;}
+          const {result} = await agentRequest(action, location, 90000, {groups: chosen.slice(index, index + 3), confirmJoin: action === 'joinGroups'});
+          D.facebookGroups = (await call({action: 'observeFacebookGroups', location, groups: result.groups || []})).groups;
+          D.groupNotice = `${Math.min(index + (result.groups || []).length, chosen.length)} of ${chosen.length} selected groups checked. ${D.facebookGroups.filter(g => g.selected && g.membership === 'member').length} joined · ${D.facebookGroups.filter(g => g.selected && g.membership === 'pending').length} awaiting approval.`;
+          if (result.requiresAction) {needsAttention = true; D.groupNotice += ' Complete the questions or group rules in the Facebook tab, then check membership again.'; break;}
+          if ((result.groups || []).some(g => ['login_required', 'access_blocked'].includes(g.membership))) {needsAttention = true; D.groupNotice += ' Facebook needs your attention before more requests can be made.'; break;}
+          if ((result.groups || []).some(g => ['unknown', 'unavailable'].includes(g.membership))) {needsAttention = true; D.groupNotice += ' Could not confirm every membership. No automatic collection will start; check the group access again.'; break;}
+          redraw();
+        }
+        const joined = D.facebookGroups.filter(g => g.selected && g.membership === 'member').map(g => ({url: g.url, name: g.name}));
+        if (!needsAttention && joined.length) {
+          if (D.location?.key !== location.key) {D.records = []; D.jobs = []; D.nextCursor = null;}
+          D.location = location; D.activeCollectionId = null;
+          D.groupNotice += ' Membership confirmed. Collecting rental posts from joined groups…';
+          void collectInBrowser(location, joined, {backfill: queueCapable()}); await refresh();
+        }
+      }
+    });
+    D.groupManaging = false; redraw();
+  }
+
+  async function loadWatches() {D.watches = (await call({action: 'dailyWatches'})).watches;}
+  function mergeDiscoveredAreas(entries) {
+    const areas = new Map();
+    for (const area of entries) {
+      const old = areas.get(area.location.key), priority = area.priority || 0;
+      if (!old || priority > (old.priority || 0) || priority === old.priority && priority > 0 && area.updatedAt > old.updatedAt) areas.set(area.location.key, {...area, sources:[...area.sources]});
+      else if (!priority && !old.priority) old.sources = [...new Set([...old.sources,...area.sources])];
+    }
+    D.areas = [...areas.values()].sort((a,b)=>a.location.locality.localeCompare(b.location.locality));
+  }
+  async function loadAreas() {
+    let cursor, entries = [];
+    do {
+      const page = await call({action:'discoveredAreas', ...(cursor ? {cursor} : {})});
+      entries.push(...page.areas); cursor = page.nextCursor;
+    } while (cursor);
+    mergeDiscoveredAreas(entries);
+  }
+  async function rememberArea(location, sources) {
+    if (!sources.length) return;
+    const {area} = await call({action:'rememberDiscoveredArea', location, sources});
+    mergeDiscoveredAreas([...D.areas,area]);
+  }
+  async function runDiscoveredAreas() {
+    if (D.browserBusy) {D.error = 'Wait for the current Facebook collection to finish.'; redraw(); return;}
+    await task('Loading discovered areas…', async () => {
+      D.areaBusy = true; D.areaStop = false; D.areaResults = [];
+      try {
+        await loadAreas();
+        const plans = [...D.areas], runId = crypto.randomUUID();
+        if (!plans.length) {D.areaNotice = 'No discovered areas yet. Search an area or save it for daily collection first.'; return;}
+        for (const [index, plan] of plans.entries()) {
+          if (D.areaStop) break;
+          const location = plan.location, row = {location, status:'running', created:0, updated:0, rejected:0, withoutContact:0, messages:[]};
+          D.areaResults.push(row);
+          D.busy = `Fetching area ${index+1} of ${plans.length}: ${locationLabel(location)}`;
+          D.areaNotice = D.busy;
+          D.location = location; D.stateCode = location.stateCode; D.city = location.city; D.locality = location.locality;
+          D.sources = [...plan.sources]; D.records = []; D.jobs = []; D.nextCursor = null; D.activeCollectionId = null;
+          redraw();
+          const portals = plan.sources.filter(id=>id!=='facebook' && D.catalog.sources.some(s=>s.id===id && (s.searchable ?? s.connected)));
+          const unavailable = plan.sources.filter(id=>id!=='facebook' && !portals.includes(id));
+          if (unavailable.length) {row.status='completed_with_gaps';row.messages.push('Sources unavailable: '+unavailable.map(label).join(', ')+'.');}
+          if (portals.length) {
+            try {row.jobId = (await call({action:'start',location,sources:portals,requestId:'bulk-'+runId+'-'+index})).id;}
+            catch (error) {row.status='completed_with_gaps';row.messages.push(error.message);}
+          }
+          if (plan.sources.includes('facebook') && !D.areaStop) {
+            if (!headerCapable()) {row.status='completed_with_gaps';row.messages.push('Facebook needs the connected browser collector version 0.4.1 or later.');}
+            else {
+              try {
+                D.groupLocation = null;
+                const groups = (await loadFacebookGroups(location)).filter(g=>g.selected).map(g=>({url:g.url,name:g.name}));
+                const browser = await collectInBrowser(location,groups,{daily:true});
+                for (const key of ['created','updated','rejected','withoutContact']) row[key] += browser[key] || 0;
+                row.status='completed_with_gaps';row.messages.push(browser.message);
+              } catch (error) {row.status='completed_with_gaps';row.messages.push(error.message);}
+            }
+          }
+          if (row.jobId) {
+            try {
+              const deadline = Date.now()+360000;
+              let job;
+              do {
+                job = await call({action:'collectionJob',id:row.jobId});
+                if (!['queued','running'].includes(job.status) || D.areaStop || Date.now()>=deadline) break;
+                D.areaNotice = `Waiting for portals in area ${index+1} of ${plans.length}: ${locationLabel(location)}`; redraw();
+                await new Promise(resolve=>setTimeout(resolve,5000));
+              } while (true);
+              for (const result of job.results || []) {
+                for (const key of ['created','updated','rejected','withoutContact']) row[key] += result[key] || 0;
+                if (result.message) row.messages.push(label(result.sourceId)+': '+result.message);
+              }
+              if (['queued','running'].includes(job.status)) {row.status='queued';row.messages.push('Portal job is still running. Open this area to follow recent activity.');}
+              else if (job.status!=='completed' || (job.results || []).some(r=>r.hasMore)) {row.status='completed_with_gaps';row.messages.push('Portal coverage has gaps; see recent activity for source details.');}
+            } catch (error) {row.status='completed_with_gaps';row.messages.push(error.message);}
+          }
+          if (row.status==='running') row.status='completed';
+          if (D.areaStop) {row.status='completed_with_gaps';row.messages.push('Paused by you; further areas were not started.');}
+          await refresh().catch(error=>{row.messages.push(error.message);}); redraw();
+        }
+        const totals = D.areaResults.reduce((sum,r)=>({created:sum.created+r.created,updated:sum.updated+r.updated,withoutContact:sum.withoutContact+r.withoutContact}),{created:0,updated:0,withoutContact:0});
+        D.areaNotice = `${D.areaStop ? 'Paused' : 'Area collection finished'}: ${D.areaResults.length} of ${plans.length} areas checked · ${totals.created} new · ${totals.updated} refreshed · ${totals.withoutContact} without usable contact skipped. Source coverage may be incomplete.`;
+      } finally {D.areaBusy=false;}
+    });
+  }
+  async function saveWatch(watch) {
+    await task('Saving daily area…', async () => {
+      const location = watch?.location || currentLocation(), sources = watch?.sources || D.sources;
+      D.watches = (await call({action: 'saveDailyWatch', location, sources, enabled: watch ? !watch.enabled : true})).watches;
+      await rememberArea(location, sources);
+      D.watchNotice = 'Saved. Enabled areas are checked daily at 9:00 AM India time while this computer and Chrome are online.';
+    });
+  }
+  async function runDailyWatches() {
+    if (D.browserBusy) {D.error = 'Wait for the current Facebook collection to finish.'; redraw(); return;}
+    await task('Collecting daily areas…', async () => {
+      await loadWatches(); let collected = 0, skipped = 0, failed = 0;
+      for (const watch of D.watches.filter(w => w.enabled)) {
+        const claim = await call({action: 'claimDailyWatch', id: watch.id});
+        if (!claim.claimed) {skipped++; D.watchNotice = `Skipped ${locationLabel(watch.location)}: ${claim.reason.replaceAll('_', ' ')}.`; continue;}
+        const plan = claim.watch, location = plan.location;
+        let result = {status: 'completed', created: 0, updated: 0, rejected: 0, pendingGroups: 0, cloudJobId: '', message: ''};
+        try {
+          D.busy = 'Daily collection: ' + locationLabel(location); redraw();
+          D.location = location; D.stateCode = location.stateCode; D.city = location.city; D.locality = location.locality;
+          D.sources = plan.sources; D.records = []; D.jobs = []; D.nextCursor = null; D.activeCollectionId = null;
+          const cloudSources = plan.sources.filter(id => id !== 'facebook');
+          if (cloudSources.length) {
+            const job = await call({action: 'start', location, sources: cloudSources, requestId: claim.requestId});
+            result.cloudJobId = job.id; D.activeCollectionId = job.id;
+            result.message = 'Portal collection queued. See recent activity for final source results.';
+          }
+          if (plan.sources.includes('facebook')) {
+            if (!groupCapable()) throw new Error('Reload the browser collector to version 0.3.0 or later, refresh staging and retry.');
+            D.groupLocation = null;
+            const groups = (await loadFacebookGroups(location)).filter(g => g.selected).map(g => ({url: g.url, name: g.name}));
+            const browser = await collectInBrowser(location, groups, {daily: queueCapable()});
+            result = {...result, ...browser, message: [browser.message, result.message].filter(Boolean).join(' ')};
+          }
+          await refresh();
+        } catch (error) {result.status = 'failed'; result.message = error.message;}
+        D.watches = (await call({action: 'finishDailyWatch', id: watch.id, token: claim.token, result})).watches;
+        if (result.status === 'failed') failed++; else collected++;
+        D.watchNotice = `Daily areas: ${collected} checked · ${failed} need attention · ${skipped} skipped. Portal jobs show their final status in recent activity.`;
+        redraw();
+      }
+      if (!D.watches.some(w => w.enabled)) D.watchNotice = 'No enabled saved areas. Save an area to include it in daily collection.';
+      await loadWatches();
+    });
+  }
+  const timestamp = value => !value ? 'Not supplied' : /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? new Date(value + 'T12:00:00+05:30').toLocaleDateString('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric'})
+    : new Date(value).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'}) + ' IST';
+  const money = value => value == null ? 'Not supplied' : '₹' + value.toLocaleString('en-IN') + '/month';
+  const locationLabel = location => [location.locality, location.city, location.state || D.catalog?.states.find(s => s.code === location.stateCode)?.name].filter(Boolean).join(', ');
+  const status = value => ({queued: 'Queued', running: 'Collecting', completed: 'Completed', completed_with_errors: 'Completed with gaps', completed_with_gaps: 'Completed with gaps', failed: 'Failed', not_collected: 'Needs source access', promoted: 'Added to desk', pending: 'Needs review'}[value] || value);
+  const call = async data => {
+    if (!FB.admin) throw new Error('Area discovery is available to desk admins.');
+    try {
+      if (!window.stageApp || !window.stageApp().auth().currentUser) throw new Error('Sign in to the collector first.');
+      return (await window.stageApp().functions('asia-south1').httpsCallable('areaDiscovery', {timeout: 120000})(data)).data;
+    } catch (error) {
+      if (error.code === 'functions/not-found') throw new Error('Deploy the areaDiscovery and collectAreaListings functions to enable this workspace.');
+      throw new Error(error.message || 'Could not reach area discovery.');
+    }
+  };
+
+  async function task(name, action) {
+    if (D.busy) return;
+    D.busy = name; D.error = ''; D.notice = ''; redraw();
+    try { await action(); } catch (error) { D.error = error.message; }
+    finally { D.busy = ''; redraw(); }
+  }
+
+  async function loadCatalog() {
+    if (D.catalog || D.loading || !FB.admin) return;
+    D.loading = true;
+    try { D.catalog = await call({action: 'catalog'}); D.sources = D.catalog.sources.filter(s => s.searchable ?? s.connected).map(s => s.id); await Promise.all([loadWatches(),loadAreas()]); }
+    catch (error) { D.error = error.message; }
+    finally { D.loading = false; redraw(); }
+  }
+
+  function currentLocation() {
+    const city = D.city.trim(), locality = D.locality.trim();
+    if (city.length < 2 || locality.length < 2) throw new Error('Enter a city and locality with at least two characters.');
+    return {stateCode: D.stateCode, city, locality, ...(D.placeId ? {placeId: D.placeId} : {})};
+  }
+
+  function collectionFeedback(job) {
+    if (['queued', 'running'].includes(job.status)) {
+      D.notice = job.status === 'queued' ? 'Collection queued. Results will appear here as each source finishes.' : 'Collecting listings. Results will appear as each source finishes.';
+      return;
+    }
+    const results = job.results || [];
+    if (job.status === 'failed') {
+      D.notice = '';
+      const locationError = results.some(r => r.reason === 'location_unverified');
+      const reason = locationError ? 'Check the city and state. Put neighbourhoods and pockets in Locality / place name.' + (D.location?.stateCode === 'DL' ? ' For Delhi, enter Delhi or New Delhi as the city.' : '')
+        : results.filter(r => ['failed', 'not_collected'].includes(r.status)).map(r => label(r.sourceId) + ': ' + r.message).join(' ') || job.error || 'See recent collection activity for source details.';
+      D.error = 'Collection failed. ' + reason;
+    } else {
+      const created = results.reduce((n, r) => n + (r.created || 0), 0), updated = results.reduce((n, r) => n + (r.updated || 0), 0);
+      D.notice = `${job.status === 'completed_with_errors' ? 'Collection completed with gaps' : 'Collection completed'}. ${created} new records · ${updated} refreshed.`
+        + (results.some(r => r.hasMore) ? ' Coverage is limited to the pages fetched.' : '')
+        + (results.some(r => ['failed', 'not_collected'].includes(r.status) || r.rejected) ? ' Check recent collection activity for source access, errors or rejected rows.' : '');
+    }
+    D.activeCollectionId = null;
+  }
+
+  async function refresh(append = false) {
+    if (!D.location) return;
+    const [page, history] = await Promise.all([
+      call({action: 'list', location: D.location, cursor: append ? D.nextCursor : undefined}),
+      call({action: 'jobs', location: D.location}),
+    ]);
+    const records = append ? [...D.records, ...page.records] : page.records;
+    D.records = [...new Map(records.map(r => [r.id, r])).values()];
+    D.nextCursor = page.nextCursor; D.jobs = history.jobs;
+    const active = D.jobs.find(j => j.id === D.activeCollectionId);
+    if (active) collectionFeedback(active);
+    if (!D.jobs.some(j => j.type === 'collect' && ['queued', 'running'].includes(j.status))) D.collectSignature = null;
+    schedulePoll();
+  }
+
+  function schedulePoll() {
+    clearTimeout(D.timer); D.timer = null;
+    if (S.view !== 'discovery' || !D.jobs.some(j => ['queued', 'running'].includes(j.status))) return;
+    D.timer = setTimeout(async () => {
+      D.timer = null;
+      if (S.view !== 'discovery') return;
+      if (D.busy) { schedulePoll(); return; }
+      try { await refresh(); redraw(); } catch (error) { D.error = error.message; redraw(); }
+    }, 5000);
+  }
+
+  async function search(collect = true) {
+    if (D.browserBusy) {D.error = 'Wait for the current Facebook browser collection to finish before searching another area.'; redraw(); return;}
+    await task('Searching area…', async () => {
+      const resolved = await call({action: 'resolve', location: currentLocation()});
+      const location = resolved.location;
+      D.city = location.city; D.locality = location.locality;
+      D.location = location; D.importResult = null; D.activeCollectionId = null;
+      if (collect) await rememberArea(location, D.sources);
+      const browserFacebook = collect && D.browserReady && (!D.browserVersion || D.browserVersion !== '0.1.0') && D.sources.includes('facebook');
+      if (collect && D.browserReady && D.browserVersion === '0.1.0' && D.sources.includes('facebook')) D.browserNotice = 'Reload Rental Desk Browser Collector in chrome://extensions, then refresh this page to activate wider public post, group and feed search.';
+      const cloudSources = D.sources.filter(id => !browserFacebook || id !== 'facebook');
+      let selectedGroups = [];
+      if (browserFacebook && groupCapable()) {await loadFacebookGroups(location); selectedGroups = await saveFacebookGroupSelection(location);}
+      if (collect && cloudSources.length) {
+        const signature = JSON.stringify({location, sources: cloudSources});
+        if (D.collectSignature !== signature) { D.collectSignature = signature; D.collectRequest = crypto.randomUUID(); }
+        const job = await call({action: 'start', location, sources: cloudSources, requestId: D.collectRequest});
+        D.activeCollectionId = job.id;
+        if (['queued', 'running'].includes(job.status)) collectionFeedback(job);
+        if (!['queued', 'running'].includes(job.status)) D.collectSignature = null;
+      } else D.notice = D.sources.length ? 'Showing records already collected for this area.' : 'No live feed is connected. Import an authorized export below to collect records for this area.';
+      if (browserFacebook) void collectInBrowser(location, selectedGroups);
+      await refresh();
+    });
+  }
+
+  async function findPlaces() {
+    await task('Finding places…', async () => {
+      const location = currentLocation();
+      const state = D.catalog.states.find(s => s.code === location.stateCode).name;
+      const result = await psReq('places:searchText', {textQuery: `${location.locality}, ${location.city}, ${state}, India`, regionCode: 'IN', languageCode: 'en', pageSize: 8},
+        'places.id,places.displayName,places.formattedAddress,places.addressComponents');
+      D.places = (result.places || []).filter(p => {
+        const component = (p.addressComponents || []).find(c => c.types?.includes('administrative_area_level_1'));
+        return component?.longText?.toLowerCase() === state.toLowerCase() || component?.shortText === location.stateCode;
+      });
+      if (!D.places.length) D.notice = 'No matching place in this state. Refine the city or continue with the manually entered area.';
+    });
+    if (D.error === 'off') { D.error = 'Place suggestions need a Google Places key in the desk settings. You can search with the state, city and locality you entered.'; redraw(); }
+  }
+
+  async function readFile(file) {
+    await task('Reading export…', async () => {
+      D.rows = null; D.filename = ''; D.importResult = null; D.importSignature = null;
+      if (file.size > 1024 * 1024) throw new Error('Choose a JSON export under 1 MB, with at most 100 records.');
+      let parsed;
+      try { parsed = JSON.parse(await file.text()); } catch { throw new Error('The file is not valid JSON.'); }
+      const rows = Array.isArray(parsed) ? parsed : parsed.records;
+      if (!Array.isArray(rows) || !rows.length || rows.length > 100) throw new Error('The export must be an array, or {"records": [...]}, containing 1–100 records.');
+      D.rows = rows; D.filename = file.name; D.importSignature = null;
+    });
+  }
+
+  async function importRows() {
+    await task('Importing export…', async () => {
+      if (!D.rows) throw new Error('Choose an export first.');
+      const location = currentLocation(); D.location = location;
+      const permission = {authorized: D.authorized, reference: D.reference, mediaRightsConfirmed: D.media};
+      const payload = {sourceId: D.importSource, location, permission, rows: D.rows};
+      const signature = JSON.stringify(payload);
+      if (D.importSignature !== signature) { D.importSignature = signature; D.importRequest = crypto.randomUUID(); }
+      D.importResult = await call({action: 'import', ...payload, requestId: D.importRequest});
+      D.notice = `${D.importResult.created} new records · ${D.importResult.updated} refreshed · ${D.importResult.rejected} rejected. Review accepted records before adding them to the desk.`;
+      await refresh();
+    });
+  }
+
+  async function promote(id) {
+    await task('Adding to desk…', async () => {
+      const result = await call({action: 'promote', id});
+      D.notice = result.alreadyExists ? 'This listing is already on the desk. Sales edits were kept.' : 'Added to the desk as an unverified lead. Confirm availability and missing details before matching.';
+      const record = D.records.find(r => r.id === id);
+      if (record) { record.reviewStatus = 'promoted'; record.leadId = result.leadId; record.deskLeadId = await window.deskImportDiscovery(record); D.notice = 'Added to this desk as an unverified lead. Confirm availability and missing details before matching.'; }
+    });
+  }
+
+  async function checkSourceAccess() {
+    await task('Checking source access…', async () => {
+      const result = await call({action: 'checkSources'});
+      D.catalog.sourceChecks = Object.fromEntries(result.checks.map(check => [check.sourceId, check]));
+      D.notice = 'Source checks updated. A readable source is a technical access result; source-use and contact permissions remain separate.';
+    });
+  }
+
+  function reviewDraft(record) {
+    if (!D.reviewDrafts[record.id]) {
+      const v = record.verification || {}, facts = v.correctedFacts || {};
+      D.reviewDrafts[record.id] = {expectedReviewRevision: record.reviewRevision || 0, expectedSourceRevision: record.sourceRevision || 1,
+        decision: v.decision || 'pending', availability: v.availability || 'unknown',
+        locationConfirmed: Boolean(v.locationConfirmed), factsConfirmed: Boolean(v.factsConfirmed),
+        name: v.contact?.name || record.contact?.name || '', phone: v.contact?.phone || record.contact?.phone || '',
+        contactConsent: Boolean(v.contact?.consent), contactReference: v.contactReference || '', notes: v.notes || '',
+        amount: facts[record.kind === 'property' ? 'rent' : 'budget'] ?? (record.kind === 'property' ? record.rent : record.budget) ?? '',
+        society: facts.society ?? record.society, unit: facts.unit ?? record.unit, bhk: facts.bhk ?? record.bhk};
+    }
+    return D.reviewDrafts[record.id];
+  }
+
+  async function saveReview(id) {
+    await task('Saving verification…', async () => {
+      const record = await call({action: 'review', id, review: D.reviewDrafts[id]});
+      D.records = D.records.map(r => r.id === id ? record : r); delete D.reviewDrafts[id]; D.reviewId = null;
+      D.notice = record.salesReadiness.ready ? 'Verification saved. This record is ready for the sales desk.' : 'Review saved. Remaining checks are shown on the record.';
+    });
+  }
+
+  async function collectDetails(id) {
+    await task('Collecting listing details…', async () => {
+      const record = await call({action: 'enrich', id});
+      D.records = D.records.map(r => r.id === id ? record : r);
+      D.notice = 'Source detail facts collected. Verify availability and contact permission separately. A changed source record needs a fresh review.';
+    });
+  }
+
+  async function findDuplicates(id) {
+    await task('Checking duplicate candidates…', async () => {
+      D.duplicateResults[id] = await call({action: 'duplicates', id});
+    });
+  }
+
+  async function capturePost(importNow = false) {
+    await task(importNow ? 'Adding captured post…' : 'Reading rental post…', async () => {
+      const location = currentLocation();
+      if (!importNow) { D.postPreview = (await call({action: 'parsePost', location, post: D.post})).row; return; }
+      const payload = {sourceId: D.post.sourceId, location, post: D.post,
+        permission: {authorized: D.post.authorized, reference: D.post.reference, mediaRightsConfirmed: false}};
+      const signature = JSON.stringify(payload);
+      if (D.postSignature !== signature) {D.postSignature = signature; D.postRequestId = crypto.randomUUID();}
+      const result = await call({action: 'capturePost', ...payload, requestId: D.postRequestId});
+      D.location = location; D.notice = `${result.created} source post(s) added, ${result.updated} refreshed, ${result.rejected} rejected.`;
+      if (result.errors.length) D.error = result.errors.map(error => error.message).join(' ');
+      await refresh();
+    });
+  }
+
+  function verificationHtml(record) {
+    if (D.reviewId !== record.id) return '';
+    const d = reviewDraft(record), id = record.id, disabled = D.busy ? 'disabled' : '';
+    const input = (key, title, type = 'text') => `<label class="field"><span class="lab">${title}</span><input type="${type}" data-review-id="${id}" data-review-field="${key}" value="${e(d[key])}"></label>`;
+    const check = (key, title) => `<label class="discovery-check"><input type="checkbox" data-review-id="${id}" data-review-field="${key}" ${d[key] ? 'checked' : ''}>${title}</label>`;
+    const availability = record.kind === 'property' ? [['unknown', 'Not confirmed'], ['available', 'Available'], ['rented', 'Rented / unavailable']] : [['unknown', 'Not confirmed'], ['looking', 'Still looking'], ['not_looking', 'No longer looking']];
+    return `<section class="discovery-verification"><h4>Team verification</h4><p class="place">Confirm facts with the source or enquiry contact. These checks record your review; collecting a page does not verify availability.</p><div class="fgrid">
+      <label class="field"><span class="lab">Decision</span><select data-review-id="${id}" data-review-field="decision">${[['pending', 'Needs review'], ['approved', 'Approve'], ['rejected', 'Reject / duplicate']].map(([v, name]) => `<option value="${v}" ${d.decision === v ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
+      <label class="field"><span class="lab">${record.kind === 'property' ? 'Property availability' : 'Tenant search status'}</span><select data-review-id="${id}" data-review-field="availability">${availability.map(([v, name]) => `<option value="${v}" ${d.availability === v ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
+      ${input('amount', record.kind === 'property' ? 'Confirmed monthly rent ₹' : 'Confirmed monthly budget ₹', 'number')}${input('bhk', 'Confirmed BHK / room type')}${input('society', 'Confirmed society / preferred area')}${input('unit', 'Flat / unit (if supplied)')}
+      ${input('name', 'Enquiry contact name')}${input('phone', 'Enquiry mobile number', 'tel')}${input('contactReference', 'How was enquiry contact permission obtained?')}${input('notes', 'Verification notes / rejection reason')}
+      </div>${check('locationConfirmed', 'I confirmed the exact locality, city and state.')}${check('factsConfirmed', 'I reviewed the property facts or tenant requirement.')}${check('contactConsent', 'This contact agreed to their details being used for this rental enquiry.')}
+      <div class="row"><button class="btn primary" data-discovery="saveReview" data-id="${id}" ${disabled}>Save verification</button><button class="btn" data-discovery="closeReview" ${disabled}>Close</button></div></section>`;
+  }
+
+  function captureHtml(sources) {
+    return `<section class="panel"><button class="btn" data-discovery="toggleCapture">${D.captureOpen ? 'Hide' : 'Add'} an authorized source post</button>${!D.captureOpen ? '<p class="place">Facebook, MyGate or another source you can view: capture an actual rental offer or housing request with its permalink.</p>' : `
+      <h2>Capture a source rental post</h2><p class="place">Paste a post you are authorized to collect. The text must identify the selected city and locality. Hidden contacts and resident/member lists are excluded.</p><div class="fgrid">
+      <label class="field"><span class="lab">Source</span><select data-post-field="sourceId">${sources.map(source => `<option value="${source.id}" ${D.post.sourceId === source.id ? 'selected' : ''}>${e(source.name)}</option>`).join('')}</select></label>
+      <label class="field"><span class="lab">Original post permalink</span><input type="url" data-post-field="sourceUrl" value="${e(D.post.sourceUrl)}" placeholder="https://…"></label>
+      <label class="field"><span class="lab">Post intent</span><select data-post-field="kind">${[['', 'Detect from the post'], ['property', 'Property offer'], ['tenant', 'Tenant housing request']].map(([v, name]) => `<option value="${v}" ${D.post.kind === v ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
+      <label class="field"><span class="lab">Publication date, only if visible</span><input type="date" data-post-field="listedAt" value="${e(D.post.listedAt)}"></label></div>
+      <label class="field"><span class="lab">Actual rental post text</span><textarea rows="5" data-post-field="text" maxlength="5000">${e(D.post.text)}</textarea></label>
+      <label class="field"><span class="lab">Permission / capture reference</span><input data-post-field="reference" value="${e(D.post.reference)}" placeholder="How are you authorized to collect this post?"></label>
+      <label class="discovery-check"><input type="checkbox" data-post-field="authorized" ${D.post.authorized ? 'checked' : ''}>I am authorized to collect and store this post.</label>
+      ${D.postPreview ? `<div class="discovery-preview"><b>${e(D.postPreview.title)}</b><p>${e(D.postPreview.kind)} · ${e(money(D.postPreview.rent ?? D.postPreview.budget))} · ${D.postPreview.listedAt ? e(timestamp(D.postPreview.listedAt)) : 'Publication date unknown'}</p><p class="place">${D.postPreview.phone ? 'Published enquiry number: ' + e(D.postPreview.phone) + '. Follow-up permission still needs verification.' : 'No usable enquiry contact number found. This post cannot be saved.'}</p></div>` : ''}
+      <div class="row"><button class="btn" data-discovery="previewPost" ${D.busy ? 'disabled' : ''}>Preview extracted facts</button><button class="btn primary" data-discovery="capturePost" ${D.busy || !D.postPreview?.phone || !D.post.authorized || D.post.reference.length < 5 ? 'disabled' : ''}>Add captured post to review</button></div>`}</section>`;
+  }
+
+  function recordCard(r) {
+    const amount = r.kind === 'property' ? r.rent : r.budget;
+    const repeats = r.fingerprint && D.records.filter(x => x.id !== r.id && x.fingerprint === r.fingerprint).length;
+    if (!r.deskLeadId) { const mine = S.leads.find(l => l.discoveryId === r.id); if (mine) r.deskLeadId = mine.id; }
+    const lead = r.deskLeadId && S.byId.has(r.deskLeadId);
+    const v = r.verification, readiness = r.salesReadiness || {ready: false, reasons: ['Review not approved']};
+    const cannotPromote = v?.decision === 'rejected' || ['rented', 'not_looking'].includes(v?.availability) || !(v ? v.contact?.phone : r.contact?.phone);
+    const duplicates = D.duplicateResults[r.id];
+    return `<article class="discovery-record"><div class="row"><span class="tag">${r.kind === 'property' ? 'Property' : 'Tenant request'}</span><span class="tag">${e(r.sourceName)}</span><span class="grow"></span><span class="tag">${e(status(r.reviewStatus))}</span></div>
+      <h3>${e(r.title)}</h3><p class="place">${e(locationLabel(r.location))}${r.society ? ' · ' + e(r.society) : ''}${r.unit ? ' · Unit ' + e(r.unit) : ''}</p>
+      <div class="discovery-facts"><div><small>${r.kind === 'property' ? 'Rent' : 'Budget'}</small><b>${e(money(amount))}</b></div><div><small>Source publication date</small><b>${e(timestamp(r.listedAt))}</b>${r.detailEvidence?.publicationConfidence === 'provider_label' ? '<small>Provider-reported label</small>' : ''}</div><div><small>First collected</small><b>${e(timestamp(r.firstSeenAt))}</b></div><div><small>Last collected</small><b>${e(timestamp(r.lastSeenAt))}</b></div></div>
+      ${r.propertyFacts ? `<p class="place">${[['areaSqft', 'Area', ' sq.ft.'], ['deposit', 'Deposit ₹', ''], ['maintenance', 'Maintenance ₹', '/month'], ['bathrooms', 'Bathrooms', ''], ['balconies', 'Balconies', '']].filter(([key]) => r.propertyFacts[key] != null).map(([key, name, suffix]) => `${name} ${e(r.propertyFacts[key])}${suffix}`).join(' · ')}</p>` : ''}
+      ${r.availableFrom ? `<p class="place">Source availability date: ${e(timestamp(r.availableFrom))} · Confirm current availability.</p>` : ''}
+      ${r.detailEvidence?.dateCaveat ? `<p class="discovery-warning">${e(r.detailEvidence.dateCaveat)}</p>` : ''}
+      <p>${e([r.bhk && r.bhk + (/bhk|rk/i.test(r.bhk) ? '' : ' BHK'), r.furnishing, r.scope].filter(Boolean).join(' · '))}</p>
+      ${r.description ? `<p class="discovery-description">${e(r.description)}</p>` : ''}
+      ${r.contact?.name || r.contact?.phone ? `<p>${r.contact.basis === 'published_enquiry' ? 'Published enquiry number' : 'Enquiry contact'}: ${e(r.contact.name)} ${e(r.contact.phone)}</p>${r.contact.basis === 'published_enquiry' ? '<p class="place">Published by the advertiser for this enquiry. Contact identity and follow-up permission need verification.</p>' : ''}` : '<p class="place">No saved contact number.</p>'}
+      ${v ? `<p class="place">Team review: ${e(v.decision)} · ${e(v.availability)} · ${e(timestamp(v.at))}${v.contact?.phone ? ' · Confirmed enquiry: ' + e(v.contact.name) + ' ' + e(v.contact.phone) : ''}</p>` : ''}
+      <p class="${readiness.ready ? 'discovery-ready' : 'discovery-warning'}">${readiness.ready ? 'Ready for sales' : e(readiness.reasons.join(' · '))}</p>
+      ${r.images.length ? D.showImages ? `<div class="discovery-images">${r.images.map(url => `<a href="${e(url)}" target="_blank" rel="noopener noreferrer"><img src="${e(url)}" loading="lazy" referrerpolicy="no-referrer" alt="Source listing photo"></a>`).join('')}</div>` : `<p class="place">${r.images.length} source photo${r.images.length === 1 ? '' : 's'} saved. Use “Load source images” to preview.</p>` : ''}
+      ${r.sourceImageReferences?.length ? `<p class="place">${r.sourceImageReferences.length} image URL reference(s) found. View photos on the original listing; copying or displaying them needs image rights.</p>` : ''}
+      ${repeats ? `<p class="discovery-warning">Possible duplicate: ${repeats} other record(s) share ${r.kind === 'tenant' ? 'this enquiry contact' : 'this society and unit'} in the loaded results. Review before adding.</p>` : ''}
+      ${r.warnings.length ? `<p class="discovery-warning">${r.warnings.map(e).join(' · ')}</p>` : ''}
+      <details><summary>Import permission</summary><p class="place">${e(r.permission.reference)} · ${e(r.permission.confirmedBy)} · ${e(timestamp(r.permission.confirmedAt))}</p></details>
+      ${r.collectorEvidence ? `<details><summary>Collection evidence</summary><p class="place">${e(r.collectorEvidence.sourceAddress)} · ${e(r.collectorEvidence.dateBasis)} · ${e(timestamp(r.collectorEvidence.observedAt))}${r.collectorEvidence.accessScope === 'selected_member_group' ? ' · Selected group source; Facebook membership required' : ''}</p></details>` : ''}
+      ${duplicates ? `<div class="discovery-duplicates"><b>Duplicate review</b><p class="place">${duplicates.strongKeyAvailable ? duplicates.records.length + ' record(s) share the strong duplicate key.' : 'No strong duplicate key is available; missing unit or contact details prevent a reliable match.'}</p>${duplicates.records.map(d => `<p><a href="${e(d.sourceUrl)}" target="_blank" rel="noopener noreferrer">${e(d.sourceName)} · ${e(d.title)}</a></p>`).join('')}</div>` : ''}
+      <div class="row discovery-actions"><button class="btn" data-discovery="review" data-id="${e(r.id)}" ${D.busy ? 'disabled' : ''}>Verify record</button><button class="btn" data-discovery="duplicates" data-id="${e(r.id)}" ${D.busy ? 'disabled' : ''}>Check duplicates</button>${['nobroker', 'squareyards', 'housing', '99acres', 'magicbricks'].includes(r.sourceId) ? `<button class="btn" data-discovery="enrich" data-id="${e(r.id)}" ${D.busy ? 'disabled' : ''}>Collect detail facts</button>` : ''}</div>
+      ${verificationHtml(r)}
+      <div class="row"><a class="btn" href="${e(r.sourceUrl)}" target="_blank" rel="noopener noreferrer">Original listing ↗</a><span class="grow"></span>${lead ? `<button class="btn" data-act="golead" data-id="${e(r.deskLeadId)}">Open in desk</button>` : r.reviewStatus === 'promoted' ? `<button class="btn primary" data-discovery="deskimport" data-id="${e(r.id)}" ${D.busy ? 'disabled' : ''}>Add to this desk</button>` : `<button class="btn primary" data-discovery="promote" data-id="${e(r.id)}" ${D.busy || cannotPromote ? 'disabled' : ''}>${readiness.ready ? 'Add verified lead to desk' : 'Add to ' + (r.kind === 'property' ? 'Properties' : 'Tenants')}</button>`}</div></article>`;
+  }
+
+  function jobsHtml() {
+    if (!D.jobs.length) return '';
+    return `<section class="panel"><h2>Recent collection activity</h2>${D.jobs.map(job => `<details class="discovery-job"><summary>${e(job.type === 'collect' ? 'Area collection' : label(job.sourceId) + (job.type === 'browser_capture' ? ' browser collection' : ' import'))} · ${e(status(job.status))} · ${e(timestamp(job.createdAt))}</summary>
+      ${job.type !== 'collect' ? `<p>${job.created} new · ${job.updated} refreshed · ${job.rejected} excluded/rejected · ${job.batchDuplicates || 0} repeats${job.withoutContact ? ` · ${job.withoutContact} without usable contact` : ''}</p>` : (job.results || []).map(r => `<p><b>${e(label(r.sourceId))}</b>: ${e(status(r.status))}${['completed', 'partial'].includes(r.status) ? ` · ${r.created} new · ${r.updated} refreshed · ${r.rejected} rejected` : ' · ' + e(r.message)}${r.withoutContact ? ' · ' + r.withoutContact + ' without usable contact' : ''}${r.hasMore ? ' · Coverage is limited to this batch; additional listings may exist.' : ''}</p>`).join('')}
+      ${(job.browserCoverage || []).map(c => `<p>${e(c.groupName || 'Facebook source')}${c.sourceType ? ' · ' + e(c.sourceType.replaceAll('_', ' ')) : ''}: ${e(c.status.replaceAll('_', ' '))}${c.postsRead != null ? ' · ' + e(c.postsRead) + ' posts read' : ''}${c.stopReason ? ' · ' + e(c.stopReason.replaceAll('_', ' ')) : ''}${c.message ? ' · ' + e(c.message) : ''}</p>`).join('')}
+      ${job.error ? `<p>${e(job.error)}</p>` : ''}${job.errors?.length ? `<ul>${job.errors.map(error => `<li>Row ${error.row}: ${e(error.message)}</li>`).join('')}</ul>` : ''}</details>`).join('')}</section>`;
+  }
+
+  function facebookGroupsHtml() {
+    const disabled = D.busy || D.browserBusy || !groupCapable() ? 'disabled' : '';
+    const membership = value => ({unknown: 'Check membership', not_joined: 'Not joined', pending: 'Awaiting admin approval', member: 'Joined', questions_required: 'Questions or rules need attention', unavailable: 'Unavailable', login_required: 'Facebook sign-in needed', access_blocked: 'Facebook access check required'}[value] || value);
+    return `<section class="panel"><div class="row"><h2>Facebook group memberships</h2><span class="grow"></span>${D.groupManaging ? '<button class="btn" data-discovery="groupStop">Pause group requests</button>' : ''}<button class="btn" data-discovery="groupDiscover" ${disabled}>Find Facebook groups</button><button class="btn" data-discovery="groupDiscoverJoin" ${disabled}>Discover and join matching groups</button></div>
+      <p class="place">Choose groups for the area above. Discover and join queues all matching groups returned by the visible area searches, processing membership requests in small batches using your current Facebook account and saves the area for daily collection. After approval, searches include selected joined groups you can access. Complete membership questions and group rules yourself in Facebook.</p>
+      <div class="row"><label class="field grow"><span class="lab">Specific Facebook group URL</span><input type="url" data-discovery-field="groupUrlDraft" value="${e(D.groupUrlDraft)}" placeholder="https://www.facebook.com/groups/…" ${disabled}></label><button class="btn" data-discovery="groupAdd" ${disabled}>Add group URL</button></div>
+      ${!groupCapable() ? '<p role="status">Reload the browser companion and refresh this page to enable group membership controls (version 0.3.0).</p>' : ''}
+      ${D.groupLocation ? `<p class="place">Groups for ${e(locationLabel(D.groupLocation))}${D.groupDirty ? ' · Selection not saved yet' : ''}</p>` : ''}
+      ${D.facebookGroups.length ? `<div class="discovery-sources">${D.facebookGroups.map((group, index) => `<label class="discovery-source"><span><input type="checkbox" data-facebook-group="${index}" ${group.selected ? 'checked' : ''} ${disabled}> <b>${e(group.name)}</b></span><span class="tag">${e(membership(group.membership))}</span><small>${e(group.visibility)} group · <a href="${e(group.url)}" target="_blank" rel="noopener noreferrer">Open group</a></small>${group.message ? `<small>${e(group.message)}</small>` : ''}</label>`).join('')}</div>
+      <div class="row"><button class="btn" data-discovery="groupSave" ${disabled}>Save selected groups</button><button class="btn primary" data-discovery="groupJoin" ${disabled}>Join selected groups and collect</button><button class="btn" data-discovery="groupInspect" ${disabled}>Check access and collect</button>${queueCapable() && D.location ? `<button class="btn" data-discovery="groupContinue" ${disabled}>Continue saved scan</button>` : ''}</div>` : '<p class="place">Find groups, then select the groups to join or collect from.</p>'}
+      ${D.groupNotice ? `<p role="status">${e(D.groupNotice)}</p>` : ''}</section>`;
+  }
+
+  function watchesHtml() {
+    const disabled = D.busy || D.browserBusy ? 'disabled' : '';
+    return `<section class="panel"><div class="row"><h2>Daily saved areas</h2><span class="grow"></span><button class="btn" data-discovery="watchSave" ${disabled}>Save this area for daily collection</button><button class="btn" data-discovery="watchRun" ${disabled}>Run daily collection</button></div>
+      <p class="place">9:00 AM India time. The staging schedule runs through Codex on this computer; keep Chrome, Facebook and staging signed in. Pending memberships are checked again on each run. Daily collection never sends new join requests. Repeated source posts refresh their existing records; separate reposts may need duplicate review.</p>
+      ${D.watchNotice ? `<p role="status">${e(D.watchNotice)}</p>` : ''}
+      ${D.watches.length ? D.watches.map(w => `<div class="discovery-job"><div class="row"><b>${e(locationLabel(w.location))}</b><span class="tag">${w.enabled ? 'Daily · 9:00 AM IST' : 'Paused'}</span><span class="grow"></span><button class="btn" data-discovery="watchOpen" data-id="${e(w.id)}" ${disabled}>View area</button><button class="btn" data-discovery="watchToggle" data-id="${e(w.id)}" ${disabled}>${w.enabled ? 'Pause' : 'Resume'}</button></div><p class="place">${w.sources.map(label).map(e).join(' · ')}</p>${w.lastRun ? `<p>Last daily check: ${e(timestamp(w.lastRun.startedAt))} · ${e(status(w.lastRun.status))}${w.sources.includes('facebook') && w.lastRun.finishedAt ? ` · Facebook: ${w.lastRun.created || 0} new, ${w.lastRun.updated || 0} refreshed · ${w.lastRun.pendingGroups || 0} groups awaiting approval` : ''}</p>${w.lastRun.message ? `<p class="place">${e(w.lastRun.message)}</p>` : ''}` : '<p class="place">Waiting for first daily check.</p>'}</div>`).join('') : '<p class="place">Save the area and selected sources above. Up to 10 areas per account.</p>'}</section>`;
+  }
+  function discoveredAreasHtml() {
+    return `<section class="panel discovery-area-run"><div class="row"><div><b>${D.areas.length} discovered ${D.areas.length===1 ? 'area' : 'areas'}</b><p class="place">Fetches previously searched and saved areas using their selected sources. Saves leads with usable contact numbers and refreshes existing source records. Accessible source coverage may be incomplete.</p></div></div>
+      ${D.areaBusy ? '<button class="btn" data-discovery="areasStop">Pause area collection</button>' : ''}
+      ${D.areaNotice ? `<p role="status" aria-live="polite">${e(D.areaNotice)}</p>` : ''}
+      ${D.areas.length ? `<details ${D.areaResults.length ? 'open' : ''}><summary>Included areas and results</summary>${D.areas.map(area=>{
+        const result = D.areaResults.find(r=>r.location.key===area.location.key);
+        return `<div class="discovery-job"><div class="row"><b>${e(locationLabel(area.location))}</b><span class="grow"></span><button class="btn" data-discovery="areaOpen" data-key="${e(area.location.key)}" ${D.busy || D.browserBusy ? 'disabled' : ''}>Show leads</button></div><p class="place">${area.sources.map(label).map(e).join(' · ')}</p>${result ? `<p>${e(status(result.status))} · ${result.created} new · ${result.updated} refreshed · ${result.withoutContact} without usable contact skipped</p>${result.messages.length ? `<p class="place">${result.messages.map(e).join(' ')}</p>` : ''}` : '<p class="place">Ready to fetch.</p>'}</div>`;
+      }).join('')}</details>` : '<p class="place">Search an area below to include it here. Saved daily areas are included too.</p>'}</section>`;
+  }
+  function view() {
+    if (!FB.admin) return '<div class="empty"><h1>Area discovery</h1><p>This workspace is available to desk admins.</p></div>';
+    const sources = D.catalog?.sources || [], states = D.catalog?.states || [];
+    const disabled = D.busy ? 'disabled' : '';
+    const results = D.records.filter(r => (D.kind === 'all' || r.kind === D.kind) && (D.sourceFilter === 'all' || r.sourceId === D.sourceFilter));
+    return `<div class="head discovery-heading"><div><h1>Area discovery</h1><p class="sub">Collect listings and tenant requests for your discovered areas.</p></div><button class="btn primary" data-discovery="areasRun" ${!D.catalog || D.busy || D.browserBusy ? 'disabled' : ''}>Fetch leads from discovered areas</button></div>
+      <div class="discovery-message" role="status" aria-live="polite">${D.busy ? e(D.busy) : e(D.notice)}</div>
+      ${D.error ? `<p class="msg-err" role="alert">${e(D.error)}</p>` : ''}
+      ${D.catalog?.contactNumberRequired ? '<p class="place">Only leads with a usable enquiry contact number are saved. Posts without a number, masked numbers and contact-reveal-only listings are skipped.</p>' : ''}
+      ${D.catalog ? discoveredAreasHtml() : ''}
+      ${!D.catalog ? `<section class="panel"><p>${D.loading ? 'Loading sources…' : 'Discovery needs its server connection.'}</p>${!D.loading ? '<button class="btn" data-discovery="retry">Retry connection</button>' : ''}</section>` : `
+      <section class="panel"><h2>1. Choose the exact area</h2><form id="discovery-search"><div class="discovery-location">
+        <label class="field"><span class="lab">State or union territory</span><select data-discovery-field="stateCode">${states.map(s => `<option value="${s.code}" ${s.code === D.stateCode ? 'selected' : ''}>${e(s.name)}</option>`).join('')}</select></label>
+        <label class="field"><span class="lab">City or district</span><input data-discovery-field="city" value="${e(D.city)}" required minlength="2" maxlength="100" placeholder="${D.stateCode === 'DL' ? 'e.g. Delhi' : 'e.g. Hyderabad'}" autocomplete="address-level2"></label>
+        <label class="field"><span class="lab">Locality / place name</span><input data-discovery-field="locality" value="${e(D.locality)}" required minlength="2" maxlength="120" placeholder="${D.stateCode === 'DL' ? 'e.g. Mayur Vihar Phase 3' : 'e.g. Gachibowli'}" autocomplete="off"></label></div>
+        <p class="place">State + city + locality keep places with the same name separate. Use the city name in City or district; put neighbourhoods and pockets in Locality / place name.</p>
+        <div class="row"><button type="button" class="btn" data-discovery="places" ${disabled}>Find matching places</button><button type="submit" class="btn primary" ${disabled}>Search this area</button></div></form>
+        ${D.places.length ? `<div class="discovery-places">${D.places.map((p, i) => `<button class="btn" data-discovery="place" data-index="${i}" ${disabled}><b>${e(p.displayName?.text)}</b><small>${e(p.formattedAddress)}</small></button>`).join('')}</div>` : ''}
+        ${D.placeAddress ? `<p class="place">Selected place: ${e(D.placeAddress)}</p>` : ''}
+      </section>
+      <section class="panel"><div class="row"><h2>2. Select sources to search</h2><span class="grow"></span><button class="btn" data-discovery="checkSources" ${D.busy ? 'disabled' : ''}>Check all source access</button></div><p class="place">Search collects from available public-page bots and feeds, and reports access requirements for the other selected platforms. Sources needing sign-in or permission are reported separately from empty results.</p><div class="discovery-sources">${sources.map(s => `<label class="discovery-source"><span><input type="checkbox" data-discovery-source="${s.id}" ${D.sources.includes(s.id) ? 'checked' : ''} ${!(s.searchable ?? s.connected) || D.busy ? 'disabled' : ''}> <b>${e(s.name)}</b></span><span class="tag">${s.connected ? s.method === 'public_page' ? 'Public-page bot' : 'Feed connected' : s.searchable ? 'Access check' : 'Import only'}</span><small>${e(s.access)}${s.termsUrl ? ' <a href="'+e(s.termsUrl)+'" target="_blank" rel="noopener noreferrer">Source terms</a>' : ''}</small>${D.catalog.sourceChecks?.[s.id] ? `<p class="discovery-source-status">${e(D.catalog.sourceChecks[s.id].status.replaceAll('_', ' '))} · ${e(timestamp(D.catalog.sourceChecks[s.id].checkedAt))}<small>${e(D.catalog.sourceChecks[s.id].message)}</small></p>` : ''}</label>`).join('')}</div></section>
+      <section class="panel"><h2>3. Import an authorized export</h2><p class="place">Use a JSON array or {"records": […]}, up to 100 records / 1 MB. Each row needs kind, sourceUrl, location (stateCode, city, locality), a valid mobile number in phone and contactConsent: true. Only confirm consent when the contact actually agreed to this enquiry. <a href="/examples/discovery-import.json" download>Download a sample</a>.</p>
+        <div class="fgrid"><label class="field"><span class="lab">Source of this export</span><select data-discovery-field="importSource">${sources.map(s => `<option value="${s.id}" ${D.importSource === s.id ? 'selected' : ''}>${e(s.name)}</option>`).join('')}</select></label><label class="field"><span class="lab">Permission / export reference</span><input data-discovery-field="reference" value="${e(D.reference)}" maxlength="300" placeholder="e.g. Partner licence or owned export reference"></label></div>
+        <label class="discovery-check"><input type="checkbox" data-discovery-field="authorized" ${D.authorized ? 'checked' : ''}> I am authorized to collect and store this export.</label>
+        <label class="discovery-check"><input type="checkbox" data-discovery-field="media" ${D.media ? 'checked' : ''}> I have rights to store and display the included image URLs.</label>
+        <div class="row"><label class="btn">Choose JSON export<input type="file" id="discovery-file" accept="application/json,.json" class="sr" ${disabled}></label><span class="place">${D.rows ? e(D.filename) + ' · ' + D.rows.length + ' records' : 'No export selected'}</span><button class="btn primary" data-discovery="import" ${!D.rows || !D.authorized || D.reference.trim().length < 5 || D.busy ? 'disabled' : ''}>Import into review queue</button></div>
+        ${D.importResult?.errors.length ? `<ul class="discovery-warning">${D.importResult.errors.map(error => `<li>Row ${error.row}: ${e(error.message)}</li>`).join('')}</ul>` : ''}
+      </section>`}
+      ${D.catalog ? `<section class="panel"><div class="row"><h2>Facebook browser agent</h2><span class="tag">${D.browserReady ? 'Connected' : 'One-time setup needed'}${D.browserVersion ? ' · ' + e(D.browserVersion) : ''}</span><span class="grow"></span>${D.browserBusy ? `<button class="btn" data-discovery="agentStop" ${D.browserStop ? 'disabled' : ''}>${D.browserStop ? 'Pausing…' : 'Pause Facebook search'}</button>` : ''}<button class="btn" data-discovery="agentCheck" ${D.browserBusy ? 'disabled' : ''}>Check connection</button></div><p class="place">Search public posts and groups, plus the joined groups you explicitly select below. All discovered and selected groups are queued. Feeds continue until no new visible results appear. Longer scans save progress in nine-minute / 1,000-post segments; use Continue saved scan to keep working. Facebook search remains incomplete. Contact-reveal controls and member directories are excluded.</p>${!queueCapable() ? '<p role="status">Update to collector 0.4.0 for saved scan progress and the full matching-group queue. Reload the extension, then refresh staging.</p>' : ''}${D.browserNotice ? `<p role="status">${e(D.browserNotice)}</p>` : ''}<details><summary>Install or update the browser companion</summary><p>Download and extract <a href="/downloads/rentaldesk-browser-agent.zip" download>Rental Desk Browser Collector</a>. Open <b>chrome://extensions</b>, enable Developer mode, select <b>Load unpacked</b>, and choose the extracted folder. For an existing installation from D:\\Rental Desk\\browser-agent, click its Reload button. Use the Chrome profile where Facebook and this staging desk are signed in, then refresh this page.</p><p class="place">The companion manages the group memberships you request and reads rental posts you can access. It does not receive your Firebase sign-in token, cookies or passwords.</p></details></section>${facebookGroupsHtml()}` : ''}
+      ${D.catalog ? watchesHtml() + captureHtml(sources) : ''}
+      ${D.location ? `<section class="panel"><div class="row"><div><h2>Review: ${e(locationLabel(D.location))}</h2><p class="place">${D.records.length} loaded · ${D.records.filter(r => r.kind === 'property').length} properties · ${D.records.filter(r => r.kind === 'tenant').length} tenant requests${D.nextCursor ? ' · More records available' : ''}</p></div><span class="grow"></span><button class="btn" data-discovery="refresh" ${disabled}>Refresh results</button></div>
+        <div class="tools"><label>Show <select class="filter" data-discovery-field="kind">${[['all', 'Both types'], ['property', 'Properties'], ['tenant', 'Tenant requests']].map(([id, name]) => `<option value="${id}" ${D.kind === id ? 'selected' : ''}>${name}</option>`).join('')}</select></label><label>Source <select class="filter" data-discovery-field="sourceFilter"><option value="all">All sources</option>${sources.map(s => `<option value="${s.id}" ${D.sourceFilter === s.id ? 'selected' : ''}>${e(s.name)}</option>`).join('')}</select></label><label class="chk"><input type="checkbox" data-discovery-field="showImages" ${D.showImages ? 'checked' : ''}>Load source images</label></div>
+        <p class="place">Collection covers the public pages fetched, connected feeds and imported exports. Unknown listing dates remain unknown. Image URLs are stored as references; source availability may change.</p>
+        ${results.length ? `<div class="discovery-records">${results.map(recordCard).join('')}</div>` : '<div class="empty"><h3>No records to show</h3><p>Connect an authorized source or import its export for this area.</p></div>'}
+        ${D.nextCursor ? `<button class="btn" data-discovery="more" ${disabled}>Load next 50 records</button>` : ''}
+      </section>${jobsHtml()}` : ''}`;
+  }
+
+  function onRender() {
+    if (S.view !== 'discovery' || !FB.admin) { clearTimeout(D.timer); D.timer = null; return; }
+    if (!D.catalog && !D.error) setTimeout(loadCatalog, 0);
+    if (!D.browserChecked) {
+      D.browserChecked = true;
+      agentRequest('ping', undefined, 2000).then(response => {D.browserReady = true; D.browserVersion = response.version || D.browserVersion; redraw();}).catch(() => {});
+    }
+    if (!D.timer) schedulePoll();
+  }
+
+  document.addEventListener('change', event => {
+    if (event.target.dataset.facebookGroup === undefined) return;
+    const group = D.facebookGroups[Number(event.target.dataset.facebookGroup)];
+    if (group && !D.busy && !D.browserBusy) {group.selected = event.target.checked; D.groupDirty = true; redraw();}
+  });
+
+  document.addEventListener('submit', event => {
+    if (event.target.id === 'discovery-search') { event.preventDefault(); search(); }
+  });
+  document.addEventListener('input', event => {
+    if (event.target.dataset.reviewField) {
+      const draft = D.reviewDrafts[event.target.dataset.reviewId];
+      if (draft) draft[event.target.dataset.reviewField] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
+      return;
+    }
+    if (event.target.dataset.postField) {
+      D.post[event.target.dataset.postField] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
+      if (!['reference', 'authorized'].includes(event.target.dataset.postField)) D.postPreview = null;
+      const button = document.querySelector('[data-discovery="capturePost"]');
+      if (button) button.disabled = !D.postPreview?.phone || !D.post.authorized || D.post.reference.length < 5 || Boolean(D.busy);
+      return;
+    }
+    const field = event.target.dataset.discoveryField;
+    if (!field || event.target.tagName === 'SELECT' || event.target.type === 'checkbox') return;
+    D[field] = event.target.value;
+    if (['city', 'locality'].includes(field)) { D.placeId = ''; D.placeAddress = ''; D.places = []; }
+    // Enable the import action without replacing the text input's caret/focus.
+    const button = document.querySelector('[data-discovery="import"]');
+    if (button) button.disabled = !D.rows || !D.authorized || D.reference.trim().length < 5 || Boolean(D.busy);
+  });
+  document.addEventListener('change', event => {
+    const target = event.target;
+    if (target.dataset.reviewField) {
+      const draft = D.reviewDrafts[target.dataset.reviewId];
+      if (draft) draft[target.dataset.reviewField] = target.type === 'checkbox' ? target.checked : target.value;
+      return;
+    }
+    if (target.dataset.postField) {
+      D.post[target.dataset.postField] = target.type === 'checkbox' ? target.checked : target.value;
+      if (!['reference', 'authorized'].includes(target.dataset.postField)) D.postPreview = null;
+      if (target.tagName === 'SELECT' || target.type === 'checkbox') redraw();
+      return;
+    }
+    if (target.id === 'discovery-file' && target.files[0]) { readFile(target.files[0]); return; }
+    if (target.dataset.discoverySource) {
+      const selected = new Set(D.sources);
+      if (target.checked) selected.add(target.dataset.discoverySource); else selected.delete(target.dataset.discoverySource);
+      D.sources = [...selected]; return;
+    }
+    const field = target.dataset.discoveryField;
+    if (!field) return;
+    if (target.tagName !== 'SELECT' && target.type !== 'checkbox') return;
+    D[field] = target.type === 'checkbox' ? target.checked : target.value;
+    if (field === 'stateCode') { D.placeId = ''; D.placeAddress = ''; D.places = []; }
+    redraw();
+  });
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-discovery]');
+    if (!button || D.busy && !['agentStop', 'groupStop', 'areasStop'].includes(button.dataset.discovery)) return;
+    switch (button.dataset.discovery) {
+    case 'retry': D.error = ''; loadCatalog(); break;
+    case 'agentCheck': agentRequest('ping', undefined, 2000).then(response => {D.browserReady = true; D.browserVersion = response.version || D.browserVersion; D.browserNotice = 'Browser agent connected. Facebook will be included in your next area search.'; redraw();}).catch(error => {D.browserReady = false; D.browserNotice = error.message; redraw();}); break;
+    case 'agentStop': D.browserStop = true; D.browserNotice += ' Pausing after the current batch; collected records and scan progress will be kept.'; redraw(); break;
+    case 'groupStop': D.groupStop = true; D.groupNotice += ' Pausing after this group batch…'; redraw(); break;
+    case 'groupContinue': task('Continuing saved scan…', async () => {if (!D.location) return; await loadFacebookGroups(D.location); const groups = await saveFacebookGroupSelection(D.location); void collectInBrowser(D.location, groups, {backfill: true});}); break;
+    case 'groupDiscover': manageFacebookGroups('discoverGroups'); break;
+    case 'groupDiscoverJoin': manageFacebookGroups('discoverAndJoin'); break;
+    case 'groupAdd': manageFacebookGroups('addGroup'); break;
+    case 'groupSave': manageFacebookGroups('save'); break;
+    case 'groupJoin': manageFacebookGroups('joinGroups'); break;
+    case 'groupInspect': manageFacebookGroups('inspectGroups'); break;
+    case 'watchSave': saveWatch(); break;
+    case 'areasRun': runDiscoveredAreas(); break;
+    case 'areasStop': D.areaStop = true; D.browserStop = true; D.areaNotice = 'Pausing after the current source batch. Portal jobs already queued will continue.'; redraw(); break;
+    case 'areaOpen': {
+      const area = D.areas.find(a=>a.location.key===button.dataset.key);
+      if (area) {D.stateCode=area.location.stateCode;D.city=area.location.city;D.locality=area.location.locality;D.sources=[...area.sources];search(false);}
+      break;
+    }
+    case 'watchRun': runDailyWatches(); break;
+    case 'watchToggle': {const watch = D.watches.find(w => w.id === button.dataset.id); if (watch) saveWatch(watch); break;}
+    case 'watchOpen': {
+      const watch = D.watches.find(w => w.id === button.dataset.id);
+      if (watch) {D.stateCode = watch.location.stateCode; D.city = watch.location.city; D.locality = watch.location.locality; D.sources = watch.sources; search(false);}
+      break;
+    }
+    case 'places': findPlaces(); break;
+    case 'place': {
+      const place = D.places[Number(button.dataset.index)];
+      if (!place) break;
+      const parts = place.addressComponents || [], part = (...types) => types.map(t => parts.find(p => p.types?.includes(t))?.longText).find(Boolean);
+      D.city = part('locality', 'administrative_area_level_3', 'administrative_area_level_2') || D.city;
+      D.locality = part('sublocality_level_2', 'sublocality_level_1', 'neighborhood') || place.displayName?.text || D.locality;
+      D.placeId = place.id; D.placeAddress = place.formattedAddress; D.places = []; redraw(); break;
+    }
+    case 'import': importRows(); break;
+    case 'checkSources': checkSourceAccess(); break;
+    case 'toggleCapture': D.captureOpen = !D.captureOpen; redraw(); break;
+    case 'previewPost': capturePost(); break;
+    case 'capturePost': capturePost(true); break;
+    case 'review': D.reviewId = button.dataset.id; redraw(); break;
+    case 'closeReview': D.reviewId = null; redraw(); break;
+    case 'saveReview': saveReview(button.dataset.id); break;
+    case 'enrich': collectDetails(button.dataset.id); break;
+    case 'duplicates': findDuplicates(button.dataset.id); break;
+    case 'promote': promote(button.dataset.id); break;
+    case 'deskimport': task('Adding to desk…', async () => { const record = D.records.find(r => r.id === button.dataset.id); if (record) { record.deskLeadId = await window.deskImportDiscovery(record); D.notice = 'Added to this desk as an unverified lead.'; } }); break;
+    case 'refresh': task('Refreshing results…', () => refresh()); break;
+    case 'more': task('Loading records…', () => refresh(true)); break;
+    }
+  });
+
+  window.AreaDiscovery = {view, onRender};
+})();
