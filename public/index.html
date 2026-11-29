@@ -958,7 +958,7 @@ function render(force){
  if(!force&&ae&&ae.closest&&ae.closest('#main')&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName)){S.dirtyRender=true;return;}
  S.dirtyRender=false;
  const c=computed();
- document.getElementById('nav').innerHTML=[['today',"Today's work",'sun'],['matches','Matches','list-checks'],['tenants','Tenants','users'],['properties','Properties','building-2'],['brokers','Brokers','briefcase'],['followups','Follow-ups','calendar'],['helpers','Help & feedback','message-square-heart'],['profile','Profile','circle-user-round'],['admin','Admin','shield-check']].filter(([id])=>id!=='admin'||FB.admin).map(([id,label,ic])=>`<button data-nav="${id}" ${S.view===id?'aria-current="page"':''}>${icon(ic)}${label}${c.counts[id]?`<b>${c.counts[id]}</b>`:''}</button>`).join('');
+ document.getElementById('nav').innerHTML=[['today',"Today's work",'sun'],['matches','Matches','list-checks'],['tenants','Tenants','users'],['properties','Properties','building-2'],['brokers','Brokers','briefcase'],['followups','Follow-ups','calendar'],['helpers','Help & feedback','message-square-heart'],['profile','Profile','circle-user-round'],['discovery','Facebook leads','radar'],['admin','Admin','shield-check']].filter(([id])=>!['admin','discovery'].includes(id)||FB.admin).map(([id,label,ic])=>`<button data-nav="${id}" ${S.view===id?'aria-current="page"':''}>${icon(ic)}${label}${c.counts[id]?`<b>${c.counts[id]}</b>`:''}</button>`).join('');
  const m=document.getElementById('main');
  const y=window.scrollY;const anc=takeAnchor();
  if(!S.loaded){m.innerHTML='<p class="loading">Loading your desk…</p>';}
