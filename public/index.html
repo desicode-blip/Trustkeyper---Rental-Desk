@@ -2289,7 +2289,7 @@ async function collectorSync(force){if(COLLECT_SYNC_BUSY||!FB.admin||S.viewAs||!
  }catch(e){console.warn('collector sync',e);}finally{COLLECT_SYNC_BUSY=false;}}
 setInterval(()=>collectorSync(false),5*60000);
 window.deskAutoImport=async function(records){if(!FB.admin||S.viewAs)return;let n=0;
- for(const r of records||[]){if(!r||AUTOIMP.has(r.id))continue;const v=r.verification;
+ for(const r of records||[]){if(!r||AUTOIMP.has(r.id))continue;const v=r.verification;const loc=r.location||{};if(!(loc.stateCode==='TS'||/hyderabad|secunderabad|cyberabad|rangareddy|ranga reddy|medchal|sangareddy/i.test([loc.city,loc.state].join(' '))))continue;
   if(v?.decision==='rejected'||['rented','not_looking'].includes(v?.availability))continue;
   const c=v?.contact?.phone?v.contact:(r.contact||{});if(!/^[6-9]\d{9}$/.test(String(c.phone||'').replace(/\D/g,'').slice(-10)))continue;
   if(S.leads.some(l=>l.discoveryId===r.id)){AUTOIMP.add(r.id);continue;}
