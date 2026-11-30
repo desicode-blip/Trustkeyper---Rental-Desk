@@ -662,8 +662,8 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-firestore-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-storage-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
-<link rel="stylesheet" href="/discovery.css?v=136">
-<script src="/discovery.js?v=136"></script>
+<link rel="stylesheet" href="/discovery.css?v=139">
+<script src="/discovery.js?v=139"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
@@ -702,16 +702,18 @@ function verifyScreen(user){gateScreen(`<div class="brandmark big">✉️</div><
  document.getElementById('vdone').onclick=async()=>{await user.reload();if(firebase.auth().currentUser.emailVerified){await firebase.auth().currentUser.getIdToken(true);location.reload();}else{const b=document.getElementById('vdone');b.textContent='Not confirmed yet. Open the link in your email.';}};
  document.getElementById('vsend').onclick=async()=>{try{await user.sendEmailVerification();document.getElementById('vsend').textContent='Sent. Check your inbox.';}catch(e){document.getElementById('vsend').textContent='Please wait a minute before sending again.';}};
  document.getElementById('vout').onclick=()=>firebase.auth().signOut();}
-function onboardScreen(user,prof){const st={name:prof.name||user.displayName||'',phone:prof.phone||'',lang:prof.lang||''};
+function splitAreas(v){return [...new Set(String(v||'').split(/[,;\n]/).map(x=>x.replace(/\s+/g,' ').trim()).filter(x=>x.length>=2))].slice(0,20);}
+function onboardScreen(user,prof){const st={name:prof.name||user.displayName||'',phone:prof.phone||'',lang:prof.lang||'',areas:(prof.workAreas||[]).join(', ')};
  const draw=()=>{gateScreen(`<div class="brandmark big">👋</div><h1>Welcome to Rental Desk</h1><p class="sub">Two quick questions before you start.</p>
  <label class="field"><span class="lab">Your name</span><input id="oname" autocomplete="name" value="${esc(st.name)}" placeholder="e.g. Madhav"></label>
  <label class="field"><span class="lab">Your phone number</span><input id="ophone" inputmode="tel" autocomplete="tel" value="${esc(st.phone)}" placeholder="10-digit mobile"></label>
+ <label class="field"><span class="lab">Areas you work in</span><input id="oareas" value="${esc(st.areas)}" placeholder="e.g. Gachibowli, Kondapur, Kokapet"></label>
  <p class="lab qlab">Which language do you want the desk in? · भाषा चुनें · భాష ఎంచుకోండి</p><div class="langpick">${LANGS.map(([k,n,en])=>`<button type="button" class="langbtn ${st.lang===k?'on':''}" data-lang="${k}"><b>${n}</b>${k==='en'?'':`<small>${en}</small>`}</button>`).join('')}</div>
  <p class="place">You can change this any time in Profile.</p><button class="btn primary wide" id="ogo">Start</button><p class="gatemsg bad" id="oerr" hidden></p>`);
-  document.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>{st.name=document.getElementById('oname').value;st.phone=document.getElementById('ophone').value;st.lang=b.dataset.lang;draw();});
+  document.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>{st.name=document.getElementById('oname').value;st.phone=document.getElementById('ophone').value;st.areas=document.getElementById('oareas').value;st.lang=b.dataset.lang;draw();});
   document.getElementById('ogo').onclick=async()=>{st.name=document.getElementById('oname').value.trim();st.phone=document.getElementById('ophone').value.trim();const er=document.getElementById('oerr');
    if(!st.name){er.hidden=false;er.textContent='Type your name.';return;}if(!st.lang){er.hidden=false;er.textContent='Pick a language.';return;}
-   const data={name:st.name,phone:st.phone,lang:st.lang,email:user.email?String(user.email).toLowerCase():(user.phoneNumber||''),updatedAt:new Date().toISOString(),...(prof.joinedAt?{}:{joinedAt:new Date().toISOString()})};
+   st.areas=(document.getElementById('oareas')?.value||'');const data={name:st.name,phone:st.phone,lang:st.lang,workAreas:splitAreas(st.areas),email:user.email?String(user.email).toLowerCase():(user.phoneNumber||''),updatedAt:new Date().toISOString(),...(prof.joinedAt?{}:{joinedAt:new Date().toISOString()})};
    try{await fdb.doc('profiles/'+data.email).set(data,{merge:true});S.profile={...prof,...data};gateScreen('');startDesk(user);}catch(e){er.hidden=false;er.textContent='Could not save. Check your internet and try again.';}};};draw();}
 function startDesk(user){if(ADMINS.includes(String(user.email||'').toLowerCase()))setTimeout(()=>{try{window.stageApp&&window.stageApp();}catch(e){}},3000);const email=user.email?String(user.email).toLowerCase():(user.phoneNumber||'');FB.user=user;FB.admin=ADMINS.includes(email);gateScreen('');if(FB.admin&&!location.hash.slice(1))S.view='admin';
  const rf=document.querySelector('.railfoot');if(rf&&!document.getElementById('whoami')){const w=document.createElement('div');w.id='whoami';w.innerHTML=`<button class="btn link" data-nav="profile">${icon('circle-user-round')}<span>${esc(S.profile?.name||email)}</span></button>`;rf.after(w);}
@@ -1743,7 +1745,7 @@ document.addEventListener('click',async e=>{
  if(act==='twmore'){S.twAllOpen=!S.twAllOpen;render(true);return;}
  if(act==='twf'){S.twFilter=b.dataset.k;render(true);return;}
  if(act==='pflang'){if(await saveProfile({lang:b.dataset.lang})){location.reload();}return;}
- if(act==='pfsave'){const nm=(document.getElementById('pfname')?.value||'').trim(),ph=(document.getElementById('pfphone')?.value||'').trim();if(!nm){toast('Type your name.');return;}if(await saveProfile({name:nm,phone:ph}))toast('Saved.');render(true);return;}
+ if(act==='pfsave'){const nm=(document.getElementById('pfname')?.value||'').trim(),ph=(document.getElementById('pfphone')?.value||'').trim();if(!nm){toast('Type your name.');return;}if(await saveProfile({name:nm,phone:ph,workAreas:splitAreas(document.getElementById('pfareas')?.value)}))toast('Saved.');render(true);return;}
  if(act==='pfreset'){try{await firebase.auth().sendPasswordResetEmail(FB.user.email);toast('A link to change your password is on its way to '+FB.user.email+'.');}catch(e){toast('Could not send the link. Try again in a minute.');}return;}
  if(act==='signout'){firebase.auth().signOut().then(()=>location.reload());return;}
  if(act==='fbsend'){fbSend();return;}
@@ -2310,7 +2312,7 @@ function goLead(id){const l=S.byId.get(id);if(!l)return;(S.expanded||=new Set())
 function profileView(){const p=S.profile||{},u=FB.user;const how=(u?.providerData||[]).map(x=>x.providerId==='password'?'Email and password':x.providerId==='google.com'?'Google':x.providerId).join(', ');
  return `<div class="head"><div><h1>${tr('Profile')}</h1><p class="sub">Your details and language. Only you and the admin can see these.</p></div></div>
  <section class="panel profile"><div class="pfhead"><span class="avatar">${esc((p.name||u?.email||'?').trim()[0].toUpperCase())}</span><div><b class="nodict">${esc(p.name||'')}</b><small class="nodict">${esc(u?.email||'')}</small></div></div>
- <div class="fgrid"><label class="field"><span class="lab">${tr('Your name')}</span><input id="pfname" value="${esc(p.name||'')}"></label><label class="field"><span class="lab">${tr('Your phone number')}</span><input id="pfphone" inputmode="tel" value="${esc(p.phone||'')}"></label></div>
+ <div class="fgrid"><label class="field"><span class="lab">${tr('Your name')}</span><input id="pfname" value="${esc(p.name||'')}"></label><label class="field"><span class="lab">${tr('Your phone number')}</span><input id="pfphone" inputmode="tel" value="${esc(p.phone||'')}"></label><label class="field"><span class="lab">Areas you work in</span><input id="pfareas" value="${esc((p.workAreas||[]).join(', '))}" placeholder="e.g. Gachibowli, Kondapur, Kokapet"></label></div>
  <p class="lab qlab">${tr('Language')}</p><div class="langpick">${LANGS.map(([k,n,en])=>`<button type="button" class="langbtn ${uiLang()===k?'on':''}" data-act="pflang" data-lang="${k}"><b>${n}</b>${k==='en'?'':`<small>${en}</small>`}</button>`).join('')}</div>
  <dl class="pfmeta"><dt>${tr('Email')}</dt><dd class="nodict">${esc(u?.email||'')}</dd><dt>${tr('Signed in with')}</dt><dd>${esc(how)}</dd>${p.joinedAt?`<dt>Joined</dt><dd>${shownDate(p.joinedAt.slice(0,10))}</dd>`:''}<dt>Access</dt><dd>${FB.admin?'Admin':'Team member'}</dd></dl>
  <div class="row"><button class="btn primary" data-act="pfsave">${tr('Save changes')}</button>${(u?.providerData||[]).some(x=>x.providerId==='password')?'<button class="btn" data-act="pfreset">Change password</button>':''}<button class="btn warn" data-act="signout">${icon('log-out')}${tr('Sign out')}</button></div></section>${billingSection()}`;}

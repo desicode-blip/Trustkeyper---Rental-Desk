@@ -793,12 +793,107 @@
       ${D.groupNotice ? `<p role="status" class="${/^Could not start/.test(D.groupNotice) ? 'gr-alert' : ''}">${e(D.groupNotice)}</p>` : ''}</section>`;
   }
 
+  // ---- Daily collection schedules: numbered, pause / resume / delete, team area suggestions ----
+  const ic = n => (typeof icon === 'function' ? icon(n) : '');
+  const SCH = {meta: null, loading: false};
+  async function schMeta() {
+    if (SCH.meta || SCH.loading || typeof fdb === 'undefined') return SCH.meta || {deleted: {}, nums: {}, next: 1};
+    SCH.loading = true;
+    try {const d = await fdb.doc('config/fbSchedules').get(); SCH.meta = d.exists ? {deleted: {}, nums: {}, next: 1, ...d.data()} : {deleted: {}, nums: {}, next: 1};}
+    catch (err) {SCH.meta = {deleted: {}, nums: {}, next: 1};}
+    SCH.loading = false; redraw(); return SCH.meta;
+  }
+  async function schSave() {try {await fdb.doc('config/fbSchedules').set(SCH.meta);} catch (err) {D.watchNotice = 'Could not save schedule numbers: ' + err.message;}}
+  function schVisible() {
+    const M = SCH.meta || {deleted: {}, nums: {}, next: 1}; let changed = false;
+    const list = D.watches.filter(w => !M.deleted?.[w.id]).sort((a, b) => String(a.createdAt || a.id).localeCompare(String(b.createdAt || b.id)));
+    for (const w of list) if (!M.nums[w.id]) {M.nums[w.id] = M.next++; changed = true;}
+    if (changed && SCH.meta) schSave();
+    return list.sort((a, b) => (M.nums[a.id] || 0) - (M.nums[b.id] || 0));
+  }
+  const normArea = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  function schSuggestions() {
+    const scheduled = new Set(schVisible().map(w => normArea(w.location.locality)));
+    const out = new Map();
+    const profiles = (typeof S !== 'undefined' && S.profiles) ? Object.values(S.profiles) : [];
+    for (const p of profiles) for (const a of (Array.isArray(p.workAreas) ? p.workAreas : [])) {
+      const k = normArea(a); if (!k || scheduled.has(k)) continue;
+      const row = out.get(k) || {locality: String(a).trim(), who: []}; row.who.push(p.name || p.email); out.set(k, row);
+    }
+    return [...out.values()];
+  }
   function watchesHtml() {
+    if (!SCH.meta) schMeta();
     const disabled = D.busy || D.browserBusy ? 'disabled' : '';
-    return `<section class="panel"><div class="row"><h2>Daily saved areas</h2><span class="grow"></span><button class="btn" data-discovery="watchSave" ${disabled}>Save this area for daily collection</button><button class="btn" data-discovery="watchRun" ${disabled}>Run daily collection</button></div>
-      <p class="place">9:00 AM India time. The staging schedule runs through Codex on this computer; keep Chrome, Facebook and staging signed in. Pending memberships are checked again on each run. Daily collection never sends new join requests. Repeated source posts refresh their existing records; separate reposts may need duplicate review.</p>
+    const list = schVisible(), M = SCH.meta || {nums: {}}, sug = schSuggestions();
+    return `<section class="panel sch"><div class="row"><div><h2>Daily collection schedules</h2><p class="place">Each schedule runs every day at 9:00 AM India time while this computer, Chrome and Facebook are on and signed in. It never sends new join requests.</p></div><span class="grow"></span><button class="btn" data-discovery="watchRun" ${disabled}>${ic('play')} Run all now</button><button class="btn primary" data-discovery="schOpen" ${disabled}>${ic('calendar-plus')} Schedule a daily collection</button></div>
+      ${sug.length ? `<div class="sch-sug"><b>${ic('sparkles')} Suggested from your team's work areas</b><div class="sch-chips">${sug.map(a => `<span class="sch-chip">${e(a.locality)} <small>· ${e([...new Set(a.who)].join(', '))}</small><button class="btn link" data-discovery="schSuggest" data-area="${e(a.locality)}">${ic('plus')} Schedule</button></span>`).join('')}</div></div>` : ''}
       ${D.watchNotice ? `<p role="status">${e(D.watchNotice)}</p>` : ''}
-      ${D.watches.length ? D.watches.map(w => `<div class="discovery-job"><div class="row"><b>${e(locationLabel(w.location))}</b><span class="tag">${w.enabled ? 'Daily · 9:00 AM IST' : 'Paused'}</span><span class="grow"></span><button class="btn" data-discovery="watchOpen" data-id="${e(w.id)}" ${disabled}>View area</button><button class="btn" data-discovery="watchToggle" data-id="${e(w.id)}" ${disabled}>${w.enabled ? 'Pause' : 'Resume'}</button></div><p class="place">${w.sources.map(label).map(e).join(' · ')}</p>${w.lastRun ? `<p>Last daily check: ${e(timestamp(w.lastRun.startedAt))} · ${e(status(w.lastRun.status))}${w.sources.includes('facebook') && w.lastRun.finishedAt ? ` · Facebook: ${w.lastRun.created || 0} new, ${w.lastRun.updated || 0} refreshed · ${w.lastRun.pendingGroups || 0} groups awaiting approval` : ''}</p>${w.lastRun.message ? `<p class="place">${e(w.lastRun.message)}</p>` : ''}` : '<p class="place">Waiting for first daily check.</p>'}</div>`).join('') : '<p class="place">Save the area and selected sources above. Up to 10 areas per account.</p>'}</section>`;
+      ${list.length ? `<div class="sch-list">${list.map(w => `<div class="sch-item ${w.enabled ? '' : 'off'}">
+        <span class="sch-num">#${M.nums[w.id] || '–'}</span>
+        <div class="sch-main"><div class="row"><b>${e(locationLabel(w.location))}</b><span class="sch-tag ${w.enabled ? 'on' : 'off'}">${w.enabled ? ic('clock') + ' Daily · 9:00 AM' : ic('pause') + ' Paused'}</span></div>
+          <p class="place">${w.sources.map(label).map(e).join(' · ')}</p>
+          ${w.lastRun ? `<p class="place">Last run ${e(timestamp(w.lastRun.startedAt))} · ${e(status(w.lastRun.status))}${w.sources.includes('facebook') && w.lastRun.finishedAt ? ` · ${w.lastRun.created || 0} new, ${w.lastRun.updated || 0} refreshed` : ''}</p>` : '<p class="place">Waiting for its first run.</p>'}</div>
+        <div class="sch-acts"><button class="btn sch-view" data-discovery="watchOpen" data-id="${e(w.id)}" ${disabled}>${ic('eye')} View area</button><button class="btn ${w.enabled ? 'sch-pause' : 'sch-resume'}" data-discovery="watchToggle" data-id="${e(w.id)}" ${disabled}>${w.enabled ? ic('pause') + ' Pause' : ic('play') + ' Resume'}</button><button class="btn sch-del ${D.schDelArm === w.id ? 'armed' : ''}" data-discovery="schDelete" data-id="${e(w.id)}" ${disabled}>${ic('trash-2')} ${D.schDelArm === w.id ? 'Confirm delete' : 'Delete'}</button></div>
+      </div>`).join('')}</div>` : '<p class="place">No schedules yet. Click “Schedule a daily collection”.</p>'}</section>${schWizardHtml()}`;
+  }
+  // Schedule wizard: 1 what to collect → 2 which areas → 3 confirm
+  function schOpen(prefill) {
+    const fb = (D.catalog?.sources || []).filter(x => x.searchable ?? x.connected).map(x => x.id);
+    D.sch = {step: 1, sources: new Set(fb.includes('facebook') ? ['facebook'] : fb.slice(0, 1)), stateCode: 'TS', city: 'Hyderabad', input: '', areas: prefill ? [prefill] : [], log: [], error: ''};
+    redraw();
+  }
+  function schAddInput() {
+    const parts = String(D.sch.input || '').split(/\n|,|;/).map(x => x.replace(/\s+/g, ' ').trim()).filter(x => x.length >= 2);
+    for (const p of parts) if (!D.sch.areas.some(a => normArea(a) === normArea(p))) D.sch.areas.push(p);
+    D.sch.input = '';
+  }
+  async function schCreate() {
+    const W = D.sch; W.step = 4; W.log = W.areas.map(a => ({area: a, state: 'waiting', msg: 'Waiting'})); D.busy = 'Creating schedules…'; redraw();
+    await schMeta(); const M = SCH.meta;
+    for (const row of W.log) {
+      row.state = 'run'; row.msg = 'Saving…'; redraw();
+      try {
+        const {location} = await call({action: 'resolve', location: {stateCode: W.stateCode, city: W.city.trim(), locality: row.area}});
+        const sources = [...W.sources];
+        D.watches = (await call({action: 'saveDailyWatch', location, sources, enabled: true})).watches;
+        await rememberArea(location, sources).catch(() => {});
+        const w = D.watches.find(x => x.location?.key === location.key) || D.watches.find(x => normArea(x.location?.locality) === normArea(location.locality));
+        if (w) {if (M.deleted[w.id]) {delete M.deleted[w.id]; delete M.nums[w.id];} if (!M.nums[w.id]) M.nums[w.id] = M.next++;}
+        row.state = 'ok'; row.msg = w ? `Scheduled as #${M.nums[w.id]}` : 'Scheduled';
+      } catch (err) {row.state = 'bad'; row.msg = /10|limit/i.test(err.message) ? 'Limit reached: up to 10 schedules per account. Delete one first.' : err.message;}
+      redraw();
+    }
+    await schSave(); W.step = 5; D.busy = ''; redraw();
+  }
+  function schWizardHtml() {
+    const W = D.sch; if (!W) return '';
+    const steps = `<div class="wz-steps">${['What to collect', 'Which areas', 'Confirm'].map((t, i) => `<span class="${i + 1 === Math.min(W.step, 3) ? 'on' : i + 1 < W.step ? 'done' : ''}"><b>${i + 1}</b> ${t}</span>`).join('')}</div>`;
+    const err = W.error ? `<p class="gr-alert">${e(W.error)}</p>` : '';
+    const srcs = (D.catalog?.sources || []).filter(x => x.searchable ?? x.connected);
+    let body = '';
+    if (W.step === 1) {
+      body = `${steps}<h2>What should be collected every day?</h2><p class="place">Pick one or more. Facebook groups uses the groups you joined for each area.</p>
+        <div class="sch-src">${srcs.map(x => `<label class="sch-opt ${W.sources.has(x.id) ? 'on' : ''}"><input type="checkbox" data-sch-src="${e(x.id)}" ${W.sources.has(x.id) ? 'checked' : ''}><span><b>${e(x.name || label(x.id))}</b><small>${e(x.id === 'facebook' ? 'Rental posts from your joined groups and public posts' : x.method === 'public_page' ? 'Public listing pages' : 'Needs partner feed or access; reported if unavailable')}</small></span></label>`).join('')}</div>
+        ${err}<div class="row wz-actions"><button class="btn" data-discovery="schClose">Cancel</button><span class="grow"></span><button class="btn primary" data-discovery="schNext" ${W.sources.size ? '' : 'disabled'}>Next: choose areas →</button></div>`;
+    } else if (W.step === 2) {
+      const states = D.catalog?.states || [], known = [...new Set([...schSuggestions().map(a => a.locality), ...D.areas.map(a => a.location.locality)])].filter(a => !W.areas.some(x => normArea(x) === normArea(a)) && !schVisible().some(w => normArea(w.location.locality) === normArea(a)));
+      body = `${steps}<h2>Which areas?</h2><p class="place">Add as many localities as you like. Each one becomes its own numbered schedule.</p>
+        <div class="row sch-geo"><label class="field"><span class="lab">State</span><select data-sch="stateCode">${states.map(st => `<option value="${e(st.code)}" ${st.code === W.stateCode ? 'selected' : ''}>${e(st.name)}</option>`).join('')}</select></label><label class="field"><span class="lab">City</span><input data-sch="city" value="${e(W.city)}"></label></div>
+        <div class="row sch-add"><label class="field grow"><span class="lab">Localities (type, or paste several separated by commas or new lines)</span><textarea rows="2" data-sch="input" placeholder="Gachibowli, Kondapur, Kokapet">${e(W.input)}</textarea></label><button class="btn" data-discovery="schAdd">${ic('plus')} Add</button></div>
+        ${known.length ? `<div class="sch-quick"><span class="place">Quick add:</span>${known.slice(0, 16).map(a => `<button class="btn sch-qbtn" data-discovery="schQuick" data-area="${e(a)}">${ic('plus')} ${e(a)}</button>`).join('')}</div>` : ''}
+        <div class="sch-picked">${W.areas.length ? W.areas.map((a, i) => `<span class="sch-pchip">${ic('map-pin')} ${e(a)}<button class="btn link" data-discovery="schRemove" data-i="${i}" aria-label="Remove">✕</button></span>`).join('') : '<span class="place">No areas added yet.</span>'}</div>
+        ${err}<div class="row wz-actions"><button class="btn" data-discovery="schBack">← Back</button><span class="grow"></span><button class="btn primary" data-discovery="schNext">Next: review →</button></div>`;
+    } else if (W.step === 3) {
+      body = `${steps}<h2>Create ${W.areas.length} daily schedule${W.areas.length === 1 ? '' : 's'}?</h2>
+        <div class="sch-sum"><p><b>Collect:</b> ${[...W.sources].map(label).map(e).join(', ')}</p><p><b>When:</b> every day, 9:00 AM India time</p><p><b>Areas (${W.areas.length}):</b> ${W.areas.map(a => e(a) + ', ' + e(W.city)).join(' · ')}</p></div>
+        ${W.sources.has('facebook') ? '<p class="place">Tip: for each area, use “Discover and join matching groups” so Facebook has groups to read.</p>' : ''}
+        ${err}<div class="row wz-actions"><button class="btn" data-discovery="schBack">← Back</button><span class="grow"></span><button class="btn primary" data-discovery="schCreate">${ic('calendar-check')} Create schedules</button></div>`;
+    } else {
+      body = `${steps}<h2>${W.step === 4 ? 'Creating schedules…' : 'Schedules created'}</h2><div class="sch-log">${W.log.map(r => `<div class="sch-logrow ${r.state}"><b>${e(r.area)}</b><span>${r.state === 'ok' ? '✓ ' : r.state === 'bad' ? '✕ ' : ''}${e(r.msg)}</span></div>`).join('')}</div>
+        ${W.step === 5 ? '<div class="row wz-actions"><span class="grow"></span><button class="btn primary" data-discovery="schClose">Done</button></div>' : ''}`;
+    }
+    return `<div class="wz-overlay" data-discovery="schBackdrop"><div class="wz-card" role="dialog" aria-modal="true">${body}</div></div>`;
   }
   function discoveredAreasHtml() {
     return `<section class="panel discovery-area-run"><div class="row"><div><b>${D.areas.length} discovered ${D.areas.length===1 ? 'area' : 'areas'}</b><p class="place">Fetches previously searched and saved areas using their selected sources. Saves leads with usable contact numbers and refreshes existing source records. Accessible source coverage may be incomplete.</p></div></div>
@@ -858,6 +953,8 @@
   }
 
   document.addEventListener('change', event => {
+    if (event.target.dataset.schSrc !== undefined && D.sch) {const id = event.target.dataset.schSrc; event.target.checked ? D.sch.sources.add(id) : D.sch.sources.delete(id); redraw(); return;}
+    if (event.target.dataset.sch && D.sch) {D.sch[event.target.dataset.sch] = event.target.value; return;}
     if (event.target.dataset.wizPick !== undefined && D.wiz) {const u = event.target.dataset.wizPick; event.target.checked ? D.wiz.sel.add(u) : D.wiz.sel.delete(u); const st = D.wiz.scroll = document.querySelector('.wz-list')?.scrollTop; redraw(); const l = document.querySelector('.wz-list'); if (l) l.scrollTop = st || 0; return;}
     if (event.target.dataset.facebookGroup === undefined) return;
     const group = D.facebookGroups[Number(event.target.dataset.facebookGroup)];
@@ -868,6 +965,7 @@
     if (event.target.id === 'discovery-search') { event.preventDefault(); search(); }
   });
   document.addEventListener('input', event => {
+    if (event.target.dataset.sch && D.sch) {D.sch[event.target.dataset.sch] = event.target.value; return;}
     if (event.target.dataset.wiz && D.wiz) {D.wiz[event.target.dataset.wiz] = event.target.value; const sm = event.target.parentElement.querySelector('small'); if (sm) {if (event.target.dataset.wiz === 'keywords') {const n = wizKeywords().length; sm.textContent = n + ' search' + (n === 1 ? '' : 'es') + '. Up to 10. Society names and nearby localities work well.';} else {const n = wizRefLinks().length; sm.textContent = n ? n + ' reference group' + (n > 1 ? 's' : '') + '. We search for groups named like these and include them.' : 'We will look for groups with similar names.';}} return;}
     if (event.target.dataset.reviewField) {
       const draft = D.reviewDrafts[event.target.dataset.reviewId];
@@ -918,7 +1016,7 @@
   });
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-discovery]');
-    if (!button || D.busy && !['agentStop', 'groupStop', 'areasStop', 'groupAdd', 'wizStop', 'wizBackdrop', 'wizClose'].includes(button.dataset.discovery)) return;
+    if (!button || D.busy && !['agentStop', 'groupStop', 'areasStop', 'groupAdd', 'wizStop', 'wizBackdrop', 'wizClose', 'schClose'].includes(button.dataset.discovery)) return;
     switch (button.dataset.discovery) {
     case 'retry': D.error = ''; loadCatalog(); break;
     case 'agentCheck': agentRequest('ping', undefined, 2000).then(response => {D.browserReady = true; D.browserVersion = response.version || D.browserVersion; D.browserNotice = 'Browser agent connected. Facebook will be included in your next area search.'; redraw();}).catch(error => {D.browserReady = false; D.browserNotice = error.message; redraw();}); break;
@@ -926,6 +1024,28 @@
     case 'groupStop': D.groupStop = true; D.groupNotice += ' Pausing after this group batch…'; redraw(); break;
     case 'groupContinue': task('Continuing saved scan…', async () => {if (!D.location) return; await loadFacebookGroups(D.location); const groups = await saveFacebookGroupSelection(D.location); void collectInBrowser(D.location, groups, {backfill: true});}); break;
     case 'groupDiscover': manageFacebookGroups('discoverGroups'); break;
+    case 'schOpen': schOpen(); break;
+    case 'schSuggest': schOpen(button.dataset.area); if (D.sch) D.sch.step = 1; break;
+    case 'schClose': D.sch = null; redraw(); break;
+    case 'schBackdrop': if (event.target === button && D.sch && D.sch.step !== 4) {D.sch = null; redraw();} break;
+    case 'schNext': {const W = D.sch; W.error = ''; if (W.step === 2) {schAddInput(); if (!W.areas.length) {W.error = 'Add at least one locality.'; redraw(); break;} if (String(W.city).trim().length < 2) {W.error = 'Type the city.'; redraw(); break;}} W.step++; redraw(); break;}
+    case 'schBack': D.sch.step--; D.sch.error = ''; redraw(); break;
+    case 'schAdd': schAddInput(); redraw(); break;
+    case 'schQuick': if (!D.sch.areas.includes(button.dataset.area)) D.sch.areas.push(button.dataset.area); redraw(); break;
+    case 'schRemove': D.sch.areas.splice(Number(button.dataset.i), 1); redraw(); break;
+    case 'schCreate': schCreate(); break;
+    case 'schDelete': {
+      const w = D.watches.find(x => x.id === button.dataset.id); if (!w) break;
+      const n = SCH.meta?.nums?.[w.id];
+      if (D.schDelArm !== w.id) {D.schDelArm = w.id; D.watchNotice = `Click “Confirm delete” to remove schedule #${n || ''} (${locationLabel(w.location)}). It stops running; leads already collected stay.`; redraw(); clearTimeout(D.schDelT); D.schDelT = setTimeout(() => {if (D.schDelArm === w.id) {D.schDelArm = null; D.watchNotice = ''; redraw();}}, 8000); break;}
+      D.schDelArm = null;
+      task('Deleting schedule…', async () => {
+        if (w.enabled) D.watches = (await call({action: 'saveDailyWatch', location: w.location, sources: w.sources, enabled: false})).watches;
+        await schMeta(); SCH.meta.deleted[w.id] = true; await schSave();
+        D.watchNotice = `Schedule #${n || ''} (${locationLabel(w.location)}) deleted.`;
+      });
+      break;
+    }
     case 'groupDiscoverJoin': wizOpen(); break;
     case 'wizBackdrop': if (event.target === button && D.wiz && !['finding', 'joining'].includes(D.wiz.step)) {D.wiz = null; redraw();} break;
     case 'wizClose': D.wiz = null; redraw(); break;
