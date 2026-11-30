@@ -598,7 +598,7 @@
     const membership = value => ({unknown: 'Check membership', not_joined: 'Not joined', pending: 'Awaiting admin approval', member: 'Joined', questions_required: 'Questions or rules need attention', unavailable: 'Unavailable', login_required: 'Facebook sign-in needed', access_blocked: 'Facebook access check required'}[value] || value);
     return `<section class="panel"><div class="row"><h2>Facebook group memberships</h2><span class="grow"></span>${D.groupManaging ? '<button class="btn" data-discovery="groupStop">Pause group requests</button>' : ''}<button class="btn" data-discovery="groupDiscover" ${disabled}>Find Facebook groups</button><button class="btn" data-discovery="groupDiscoverJoin" ${disabled}>Discover and join matching groups</button></div>
       <p class="place">Choose groups for the area above. Discover and join queues all matching groups returned by the visible area searches, processing membership requests in small batches using your current Facebook account and saves the area for daily collection. After approval, searches include selected joined groups you can access. Complete membership questions and group rules yourself in Facebook.</p>
-      <div class="row"><label class="field grow"><span class="lab">Facebook group links: paste one or a whole list</span><textarea rows="5" data-discovery-field="groupUrlDraft" placeholder="Paste links straight from Google Sheets, Docs or Word. One per line, or mixed with other text.&#10;https://www.facebook.com/groups/…&#10;https://www.facebook.com/groups/…" ${disabled}>${e(D.groupUrlDraft)}</textarea><small class="place">${(() => {const n = new Set([...String(D.groupUrlDraft || '').matchAll(/facebook\.com\/groups\/([\w.-]+)/gi)].map(m => m[1])).size; return n ? n + ' group link' + (n > 1 ? 's' : '') + ' found' : 'Links are picked out automatically; duplicates are ignored.';})()}</small></label><button class="btn" data-discovery="groupAdd" ${disabled}>Add all groups</button></div>
+      <div class="row"><label class="field grow"><span class="lab">Facebook group links: paste one or a whole list</span><textarea rows="5" data-discovery-field="groupUrlDraft" placeholder="Paste links straight from Google Sheets, Docs or Word. One per line, or mixed with other text.&#10;https://www.facebook.com/groups/…&#10;https://www.facebook.com/groups/…">${e(D.groupUrlDraft)}</textarea><small class="place">${(() => {const n = new Set([...String(D.groupUrlDraft || '').matchAll(/facebook\.com\/groups\/([\w.-]+)/gi)].map(m => m[1])).size; return n ? n + ' group link' + (n > 1 ? 's' : '') + ' found' : 'Links are picked out automatically; duplicates are ignored.';})()}</small></label><button class="btn primary" data-discovery="groupAdd" ${groupCapable() ? '' : 'disabled title="Connect the browser companion first"'}>${D.groupAddQueued ? 'Starting soon…' : 'Add all groups'}</button></div>
       ${!groupCapable() ? '<p role="status">Reload the browser companion and refresh this page to enable group membership controls (version 0.3.0).</p>' : ''}
       ${D.groupLocation ? `<p class="place">Groups for ${e(locationLabel(D.groupLocation))}${D.groupDirty ? ' · Selection not saved yet' : ''}</p>` : ''}
       ${D.facebookGroups.length ? `<div class="discovery-sources">${D.facebookGroups.map((group, index) => `<label class="discovery-source"><span><input type="checkbox" data-facebook-group="${index}" ${group.selected ? 'checked' : ''} ${disabled}> <b>${e(group.name)}</b></span><span class="tag">${e(membership(group.membership))}</span><small>${e(group.visibility)} group · <a href="${e(group.url)}" target="_blank" rel="noopener noreferrer">Open group</a></small>${group.message ? `<small>${e(group.message)}</small>` : ''}</label>`).join('')}</div>
@@ -729,7 +729,7 @@
   });
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-discovery]');
-    if (!button || D.busy && !['agentStop', 'groupStop', 'areasStop'].includes(button.dataset.discovery)) return;
+    if (!button || D.busy && !['agentStop', 'groupStop', 'areasStop', 'groupAdd'].includes(button.dataset.discovery)) return;
     switch (button.dataset.discovery) {
     case 'retry': D.error = ''; loadCatalog(); break;
     case 'agentCheck': agentRequest('ping', undefined, 2000).then(response => {D.browserReady = true; D.browserVersion = response.version || D.browserVersion; D.browserNotice = 'Browser agent connected. Facebook will be included in your next area search.'; redraw();}).catch(error => {D.browserReady = false; D.browserNotice = error.message; redraw();}); break;
@@ -738,7 +738,15 @@
     case 'groupContinue': task('Continuing saved scan…', async () => {if (!D.location) return; await loadFacebookGroups(D.location); const groups = await saveFacebookGroupSelection(D.location); void collectInBrowser(D.location, groups, {backfill: true});}); break;
     case 'groupDiscover': manageFacebookGroups('discoverGroups'); break;
     case 'groupDiscoverJoin': manageFacebookGroups('discoverAndJoin'); break;
-    case 'groupAdd': manageFacebookGroups('addGroup'); break;
+    case 'groupAdd': {
+      const ta = document.querySelector('[data-discovery-field="groupUrlDraft"]'); if (ta) D.groupUrlDraft = ta.value;
+      if (!/facebook\.com\/groups\//i.test(D.groupUrlDraft || '')) {D.error = 'Paste one or more Facebook group links (facebook.com/groups/…).'; redraw(); break;}
+      if (D.groupAddQueued) break;
+      // Another task (fetching, syncing) may be running: wait for it, then start, instead of ignoring the click.
+      D.groupAddQueued = true; D.groupNotice = 'Group links received. Starting as soon as the current task finishes…'; redraw();
+      const go = () => { if (D.busy || D.browserBusy) return setTimeout(go, 1500); D.groupAddQueued = false; manageFacebookGroups('addGroup'); };
+      go(); break;
+    }
     case 'groupSave': manageFacebookGroups('save'); break;
     case 'groupJoin': manageFacebookGroups('joinGroups'); break;
     case 'groupInspect': manageFacebookGroups('inspectGroups'); break;
