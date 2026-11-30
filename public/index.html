@@ -663,8 +663,8 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-firestore-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-storage-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
-<link rel="stylesheet" href="/discovery.css?v=155">
-<script src="/discovery.js?v=155"></script>
+<link rel="stylesheet" href="/discovery.css?v=156">
+<script src="/discovery.js?v=156"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
@@ -1326,6 +1326,8 @@ async function mWrite(id,patchFn,logText,extra){const base=S.byId.get(id);if(!ba
 function homeRows(t,opts){const sl=t.shortlist||{},hid=t.hiddenHomes||{},rows=[],seen=new Set();
  for(const m of opts||[]){const o=m.property;if(hid[o.id]||seen.has(o.id))continue;seen.add(o.id);rows.push({o,m,manual:sl[o.id]?.added==='manual',st:sl[o.id]||{}});}
  for(const [pid,s] of Object.entries(sl)){if(seen.has(pid)||hid[pid])continue;const o=S.byId.get(pid);if(!o||o.deletedAt)continue;seen.add(pid);const m=(opts||[]).find(x=>x.property.id===pid)||null;rows.push({o,m,manual:s.added==='manual',st:s});}
+/* A home whose owner lead is closed (rented, not available, owner using it…) is certainly gone: drop it from the tenant's list unless this tenant chose it. Doubtful or available homes stay. */
+ for(let i=rows.length-1;i>=0;i--){const r=rows[i];if(r.o.status==='closed'&&r.st.stage!=='chosen')rows.splice(i,1);}
  rows.forEach((r,i)=>r.i=i);rows.sort((a,b)=>(stageIx(b.st.stage)-stageIx(a.st.stage))||((b.manual?1:0)-(a.manual?1:0))||(a.i-b.i));return rows;}
 function homeRow(t,r){const o=r.o,tid=esc(t.id),pid=esc(o.id),st=r.st.stage||'suggested',gone=o.status==='closed';const last=[...(t.matchLog||[])].reverse().find(e=>e.pid===o.id&&!e.auto)||[...(t.matchLog||[])].reverse().find(e=>e.pid===o.id);
  return `<div class="hm st-${st} ${gone?'gone':''}" data-openhome="${pid}" tabindex="0" role="link" aria-label="See full details of ${esc(homeName(o))}" title="See the full property details"><div class="hmtop"><span class="t">${esc(homeName(o))}</span><span class="tag ${r.manual?'mine':'auto'}">${r.manual?'Added by you':'Suggested'}</span>${gone?`<span class="tag closedtag">${icon('archive')}${esc(leadClosureLabel(o))}</span>`:''}<span class="hmopen">Details ${icon('chevron-right')}</span></div>
