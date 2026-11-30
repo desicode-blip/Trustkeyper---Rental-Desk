@@ -72,6 +72,8 @@ service cloud.firestore {
       allow update: if isAdmin() || (sees(resource.data) && request.resource.data.get('viewers', []) == resource.data.get('viewers', []));
       allow delete: if isAdmin();
     }
+    // Broker learning: post wording captured at collection time (phones masked) + human labels from calls.
+    match /fbPostSignals/{id} { allow read, write: if isMember(); }
     match /config/{id} { allow read: if isMember() || (isListed() && id == 'billing'); allow write: if isAdmin() || (isMember() && id != 'billing'); }
     // Feedback: each person writes and reads their own; admins read all and set status/reply.
     match /feedback/{id} {

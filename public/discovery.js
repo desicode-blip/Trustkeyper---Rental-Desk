@@ -318,6 +318,18 @@
     }
     D.autoNote = 'Last auto-run finished ' + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'}); redraw();
   }
+
+  function brokerLearnHtml() {
+    const B = window.BL; if (!B) return '';
+    if (!B.model && !B.loading) setTimeout(() => B.train().then(() => redraw()), 0);
+    const M = B.model, c = M?.cnt || {broker: 0, original: 0}, start = Date.parse(B.start), live = Date.parse(B.live), pct = Math.max(0, Math.min(100, Math.round((Date.now() - start) / (live - start) * 100)));
+    const ready = c.broker >= 30 && c.original >= 30;
+    return `<section class="panel fl-panel"><div class="row"><h2>${ic('brain')} Broker pattern learning</h2><span class="grow"></span><span class="fl-pill ${B.isLive() ? 'ok' : 'info'}">${B.isLive() ? 'Labels on' : 'Learning · labels from ' + new Date(live).toLocaleDateString('en-IN', {day: 'numeric', month: 'short', year: 'numeric'})}</span></div>
+      <p class="place">Every collected Facebook post is saved with its wording (phone numbers hidden). When your team calls a lead and marks it <b>broker</b>, or calls it without marking broker, that becomes a lesson. From 30 Mar 2027 new leads get a <b>Maybe broker</b> or <b>Maybe original</b> tag based on how the post is written. The tag is only a hint; the call decides.</p>
+      <div class="gr-bar"><i style="width:${pct}%"></i></div><p class="place">${pct}% of the 4-month learning period done</p>
+      <div class="fl-status" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="fl-stat ok">${ic('file-text')}<span><small>Posts saved</small><b>${B.total ?? '…'}</b></span></div><div class="fl-stat warn">${ic('briefcase')}<span><small>Confirmed brokers</small><b>${c.broker}</b></span></div><div class="fl-stat ok">${ic('user-check')}<span><small>Confirmed owners / tenants</small><b>${c.original}</b></span></div></div>
+      <div class="row"><label class="fl-mini"><input type="checkbox" data-discovery="blPreview" ${S.blPreview ? 'checked' : ''}> Preview tags now (admins only${ready ? '' : '; needs 30 of each label first'})</label><span class="grow"></span><button class="btn" data-discovery="blRetrain">${ic('refresh-cw')} Update counts</button></div></section>`;
+  }
   function rulesHtml() {
     const F = D.fs || FS_DEF;
     return `<section class="panel fl-panel"><h2>${ic('sliders-horizontal')} Collection rules</h2>
@@ -1109,7 +1121,7 @@
         <label class="discovery-check"><input type="checkbox" data-discovery-field="media" ${D.media ? 'checked' : ''}> I have rights to store the included image links.</label>
         <div class="row"><label class="btn">${ic('upload')} Choose file<input type="file" id="discovery-file" accept="application/json,.json" class="sr" ${disabled}></label><span class="place">${D.rows ? e(D.filename) + ' · ' + D.rows.length + ' records' : 'No file chosen'}</span><span class="grow"></span><button class="btn primary" data-discovery="import" ${!D.rows || !D.authorized || D.reference.trim().length < 5 || D.busy ? 'disabled' : ''}>${ic('upload')} Import</button></div>
         ${D.importResult?.errors.length ? `<ul class="discovery-warning">${D.importResult.errors.map(er => `<li>Row ${er.row}: ${e(er.message)}</li>`).join('')}</ul>` : ''}</section>`;
-    else body = rulesHtml() + `<section class="panel fl-panel"><div class="row"><h2>${ic('puzzle')} Chrome extension</h2><span class="fl-pill ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}">${extOk ? (extOld ? 'Update needed' : 'Connected') : 'Not connected'}${ver ? ' · ' + e(ver) : ''}</span><span class="grow"></span><button class="btn" data-discovery="agentCheck" ${D.browserBusy ? 'disabled' : ''}>${ic('plug-zap')} Check connection</button></div>
+    else body = rulesHtml() + brokerLearnHtml() + `<section class="panel fl-panel"><div class="row"><h2>${ic('puzzle')} Chrome extension</h2><span class="fl-pill ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}">${extOk ? (extOld ? 'Update needed' : 'Connected') : 'Not connected'}${ver ? ' · ' + e(ver) : ''}</span><span class="grow"></span><button class="btn" data-discovery="agentCheck" ${D.browserBusy ? 'disabled' : ''}>${ic('plug-zap')} Check connection</button></div>
         <p class="place">The extension reads Facebook with your own signed-in Chrome. It never receives your passwords.</p>
         ${extOk && !/^0\.4\.([4-9]|\d\d)|^0\.[5-9]|^[1-9]/.test(ver) ? `<div class="fl-banner warn">${ic('rotate-cw')}<span class="grow">A newer extension is on this computer. Open <b>chrome://extensions</b> and click reload ↻ on “TrustKeyper Rental Desk browser agent” once. After that, updates install from here.</span></div>` : extOk ? `<div class="row"><button class="btn" data-discovery="agentReload">${ic('rotate-cw')} Apply extension update</button><span class="place">Reloads the extension from its folder, then this page.</span></div>` : ''}
         <ol class="fl-list"><li>Open <b>chrome://extensions</b> and switch on <b>Developer mode</b>.</li><li>Click <b>Load unpacked</b> and choose the folder <b>RentalDesk-Facebook-Extension</b> (in Downloads › TrustKeyper-Collector-Handoff).</li><li>Use the Chrome profile where Facebook is signed in, then refresh this page.</li></ol>
@@ -1206,6 +1218,8 @@
     case 'schOpen': schOpen(); break;
     case 'tab': D.dtab = button.dataset.tab; redraw(); window.scrollTo({top: 0}); if (D.dtab === 'groups') ensureGroups(); break;
     case 'errClose': D.error = ''; redraw(); break;
+    case 'blPreview': S.blPreview = !S.blPreview; redraw(); break;
+    case 'blRetrain': window.BL && (window.BL.model = null, window.BL.train().then(() => redraw())); break;
     case 'agentReload': agentRequest('reloadAgent', undefined, 5000).catch(() => {}).finally(() => setTimeout(() => location.reload(), 2500)); break;
     case 'bulkStop': D.bulkStop = true; break;
     case 'bulkClose': D.bulk = null; redraw(); break;

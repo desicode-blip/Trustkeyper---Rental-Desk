@@ -644,6 +644,7 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 .cgate{max-width:640px}.cgate h1{margin:0 0 6px}.cgate h2{font-size:18px;margin:22px 0 4px}.cgsteps{display:grid;gap:8px;margin:16px 0}.cgsteps>div{display:flex;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px}.cgsteps b{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--green-soft);color:var(--accent);flex:none}.cgate .aform{display:grid;gap:10px;max-width:420px;margin-top:10px}.cgate .authtabs{margin-top:10px}
 .cbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin-bottom:14px;font-size:14px}.cbar svg{width:16px;height:16px;color:var(--accent)}.cbar span{flex:1}
 #main .card.collapsed .cbody{display:none}#main .card.collapsed .hdwrap{cursor:pointer}#main .card.collapsed{padding-bottom:4px}.ctog{align-self:flex-end;font-size:14px;white-space:nowrap}#layer .ctog{display:none}#main .card .hdwrap:hover .ctog{text-decoration:underline}
+.tag.blmaybe{border:1px dashed currentColor;background:transparent}.tag.blmaybe.broker{color:var(--amber)}.tag.blmaybe.orig{color:var(--accent)}
 </style>
 </head>
 <body>
@@ -662,8 +663,8 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-firestore-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-storage-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
-<link rel="stylesheet" href="/discovery.css?v=153">
-<script src="/discovery.js?v=153"></script>
+<link rel="stylesheet" href="/discovery.css?v=154">
+<script src="/discovery.js?v=154"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
@@ -923,7 +924,7 @@ function areaTokens(a){return String(a||'').split('/').map(x=>x.replace(/\(.*?\)
 function leadAreaKeys(l){const out=new Set();for(const p of String(l.society||'').split(/,|&|;|\n|\bor\b|\band\b/i)){for(const t of areaTokens(areaFor(p.trim())))out.add(t);}for(const t of areaTokens(areaFor(l.locality||'')))out.add(t);return [...out].sort();}
 function leadDoc(o){const x={...o,areaKeys:leadAreaKeys(o)};const cur=S.byId.get(o.id);if(cur){if(cur.viewers!==undefined)x.viewers=cur.viewers;else delete x.viewers;}else{x.viewers=FB.admin?[]:[String(FB.user?.email||'').toLowerCase()];}return x;}
 function clean(o){if(o&&o.id&&o.kind)o=leadDoc(o);return JSON.parse(JSON.stringify(o,(k,v)=>v===undefined?null:v));}
-async function writeLead(lead,{discussion,called}={}){if(S.viewAs){toast('You are viewing as someone else. Changes are off.');return false;}
+async function writeLead(lead,{discussion,called}={}){if(S.viewAs){toast('You are viewing as someone else. Changes are off.');return false;}if(called&&lead?.discoveryId&&!isBroker(lead))BL.label(lead,'original','called_not_broker');
  if(!S.db){toast('Not connected. Your changes are still on this card.');return false;}
  const now=new Date();
  let next={...lead,updatedAt:now.toISOString()};
@@ -1278,7 +1279,7 @@ function card(l,{opts,num,queue,pairMode,serial}={}){
  const callErr=S.attempt['call:'+l.id]?new Set(callCompletionErrors(merged(l))):new Set();
  const hist=discussionEntries(l);
  const top=`<div class="cardtop">${num?`<span class="num" aria-label="Match ${num}">${num}</span>`:serial?`<span class="num serial" aria-label="Record ${serial}">${serial}</span>`:''}
-  <div class="who"><div class="namerow"><h3>${esc(owner?(l.name||'Owner name not stated'):(l.name||'Tenant name not stated'))}</h3><span class="tag ${isBroker(l)?'broker':owner?'owner':'tenant'}">${role}</span>${isGolden(l)?`<span class="tag goldtag">${icon('star')}Golden lead</span>`:''}${l.status==='closed'?`<span class="tag closedtag">${icon('archive')}${esc(leadClosureLabel(l))}</span>`:''}</div>
+  <div class="who"><div class="namerow"><h3>${esc(owner?(l.name||'Owner name not stated'):(l.name||'Tenant name not stated'))}</h3><span class="tag ${isBroker(l)?'broker':owner?'owner':'tenant'}">${role}</span>${BL.badge(l)}${isGolden(l)?`<span class="tag goldtag">${icon('star')}Golden lead</span>`:''}${l.status==='closed'?`<span class="tag closedtag">${icon('archive')}${esc(leadClosureLabel(l))}</span>`:''}</div>
   <div class="place">${esc(l.society||(owner?'Society not stated':'Preferred area not stated'))}${l.unit?' · Flat '+esc(l.unit):''}</div>
   <div class="added">${esc(leadAddedStamp(l))}</div></div></div>`;
  const isSent=st==='ready';const stateHtml=`<div class="stcol">${phone(l.phone)&&l.status!=='closed'?`<button class="btn callbtn" data-act="callwith" data-id="${id}">${icon('phone-call')}Call</button>`:''}${isSent?`<button type="button" class="state ready chipbtn" data-act="gomatch" data-id="${id}" title="Open in Matches">${icon('circle-check')}${esc(stLabel)}${icon('chevron-right')}</button>`:`<span class="state ${st}">${st==='filled'?icon('circle-check'):st==='paused'?icon('pause'):''}${stLabel}</span>`}${sendAvail?`<button class="btn primary" data-act="send" data-id="${id}">${icon('send')}Send for matching</button>`:isSent?`<button class="btn" data-act="refreshmatch" data-id="${id}">${icon('refresh-cw')}Refresh matches</button>`:''}</div>`;
@@ -1865,7 +1866,7 @@ document.addEventListener('click',async e=>{
  if(act==='checkedback'){const nx={...l,checkBackOn:addMonths(today(),10),checkBackNote:l.checkBackNote||checkBackNote(l,l.closeSurvey||{}),callHistory:[...(l.callHistory||[]).slice(-49),{at:new Date().toISOString(),outcome:'Checked back: no change'}]};if(await writeLead(nx,{discussion:draftOf(l).discussion,called:true}))toast('Noted. Next check-back on '+shownDate(nx.checkBackOn)+'.');render(true);return;}
  if(act==='close'){const prev=l;await closeLead(l,b.dataset.reason,{inMatches:S.view==='matches'});return;}
  if(act==='reactivate'){if(await writeLead({...merged(l),status:'unverified',closeReason:'',checkBackOn:'',checkBackNote:''}))toast('Lead reactivated.');render(true);return;}
- if(act==='broker'){if(await writeLead({...merged(l),isBroker:!isBroker(l)}))toast(isBroker(l)?'Broker tag removed.':'Marked as broker.');render(true);return;}
+ if(act==='broker'){const nb=!isBroker(l);if(await writeLead({...merged(l),isBroker:nb})){BL.label(l,nb?'broker':'original',nb?'marked_broker':'broker_tag_removed');toast(nb?'Marked as broker.':'Broker tag removed.');}render(true);return;}
  if(act==='complete'){if(anyChange(l)){toast('Save your edits first.');return;}if(await writeLead({...l,matchCompleted:!l.matchCompleted}))toast(l.matchCompleted?'Match reopened.':'Match marked completed.');render(true);return;}
 });
 
@@ -2278,10 +2279,27 @@ document.addEventListener('submit',async ev=>{if(ev.target.id!=='sgform')return;
  SG.busy=false;render(true);});
 /* City-wide collection: groups are joined per city; each lead gets its locality from the post so area-limited team members only see their areas. */
 const HYD_LOCALITIES=['Gachibowli','Kondapur','Madhapur','Hitech City','HITEC City','Financial District','Nanakramguda','Kokapet','Narsingi','Puppalaguda','Manikonda','Nallagandla','Tellapur','Kollur','Gopanpally','Lingampally','Chandanagar','Miyapur','Bachupally','Nizampet','Kukatpally','KPHB','Jubilee Hills','Banjara Hills','Film Nagar','Raidurg','Raidurgam','Khajaguda','Shaikpet','Tolichowki','Mehdipatnam','Attapur','Begumpet','Ameerpet','Somajiguda','Secunderabad','Kompally','Uppal','LB Nagar','Kothapet','Dilsukhnagar','Gandipet','Osman Nagar','Serilingampally','Hafeezpet','Hydernagar','Pragathi Nagar','Moosapet','Erragadda','SR Nagar','Panjagutta','Mokila','Shamshabad','Adibatla','Pocharam','Kokapet Neopolis','Mindspace'];
+
+/* ===== Broker learning =====
+   Phase 1 (30 Nov 2026 → 30 Mar 2027): every collected post's wording is stored (phone numbers masked) and every human call outcome becomes a label.
+   Phase 2 (from 30 Mar 2027): a word-pattern model trained on those labels tags new leads "Maybe broker" / "Maybe original". */
+const BL={start:'2026-11-30',live:'2027-03-30',model:null,loading:false,
+ mask:t=>String(t||'').replace(/(\+?91[\s-]?)?[6-9](\s?-?\d){9}/g,'#PHONE#').replace(/\b\d{10,}\b/g,'#NUM#').slice(0,2000),
+ phoneHash:t=>{const m=String(t||'').match(/[6-9](\s?-?\d){9}/);if(!m)return '';const d=m[0].replace(/\D/g,'');let h=7;for(const c of d)h=(h*31+c.charCodeAt(0))>>>0;return h.toString(36);},
+ capture(posts){if(!FB.admin)return;for(const p of posts||[]){if(!p?.sourceUrl||!p.text)continue;const k=postKey(p.sourceUrl);fdb.doc('fbPostSignals/'+k).set({url:p.sourceUrl,text:BL.mask(p.text),group:p.groupUrl||'',phone:BL.phoneHash(p.text),photos:(p.sourceImageReferences||[]).length,listedAt:p.listedAt||null,at:new Date().toISOString()},{merge:true}).catch(()=>{});}},
+ label(l,label,why){if(!l?.sourceUrl||!/facebook\.com/.test(l.sourceUrl))return;fdb.doc('fbPostSignals/'+postKey(l.sourceUrl)).set({url:l.sourceUrl,label,labelWhy:why,labeledBy:FB.user?.email||'',labeledAt:new Date().toISOString(),leadId:l.id},{merge:true}).catch(()=>{});},
+ tokens(t){const s=String(t||'').toLowerCase();const w=s.replace(/#phone#/g,' zphone ').replace(/[^a-z0-9₹ ]+/g,' ').split(/\s+/).filter(x=>x.length>1&&x.length<20);const out=new Set(w);for(let i=0;i<w.length-1;i++)out.add(w[i]+'_'+w[i+1]);
+  const f=(k,c)=>{if(c)out.add('f:'+k);};f('long',s.length>600);f('short',s.length<150);f('manyemoji',(s.match(/\p{Extended_Pictographic}/gu)||[]).length>6);f('caps',(String(t).match(/[A-Z]{5,}/g)||[]).length>3);f('multibhk',(s.match(/\d\s?bhk/g)||[]).length>2);f('price',/₹|rent|inr|\d+k\b/.test(s));return [...out];},
+ async train(){if(BL.loading)return BL.model;BL.loading=true;try{const snap=await fdb.collection('fbPostSignals').get();const cnt={broker:0,original:0},tok={broker:{},original:{}};BL.texts={};BL.total=snap.size;
+  for(const d of snap.docs){const x=d.data();if(x.text)BL.texts[d.id]=x.text;if(!x.text||!['broker','original'].includes(x.label))continue;cnt[x.label]++;for(const t of BL.tokens(x.text))tok[x.label][t]=(tok[x.label][t]||0)+1;}BL.model={cnt,tok,at:Date.now()};render(true);}catch(e){}BL.loading=false;return BL.model;},
+ badge(l){if(!(BL.isLive()||S.blPreview)||!l?.sourceUrl||isBroker(l))return '';if(!BL.model){if(!BL.loading)setTimeout(()=>BL.train(),0);return '';}const p=BL.score(BL.texts?.[postKey(l.sourceUrl)]);if(p==null)return '';return p>=0.65?`<span class="tag blmaybe broker" title="Pattern match ${Math.round(p*100)}% — confirm on the call">Maybe broker</span>`:p<=0.35?`<span class="tag blmaybe orig" title="Pattern match ${Math.round((1-p)*100)}% — confirm on the call">Maybe original</span>`:'';},
+ score(text){const M=BL.model;if(!M||M.cnt.broker<30||M.cnt.original<30||!text)return null;let lp=Math.log(M.cnt.broker/M.cnt.original);for(const t of BL.tokens(text)){const b=((M.tok.broker[t]||0)+1)/(M.cnt.broker+2),o=((M.tok.original[t]||0)+1)/(M.cnt.original+2);lp+=Math.log(b/o);}return 1/(1+Math.exp(-lp));},
+ isLive(){return new Date().toISOString().slice(0,10)>=BL.live;}};
+window.BL=BL;
 function postKey(u){let h=5381;const t=String(u||'').replace(/[?#].*$/,'').replace(/\/$/,'');for(let i=0;i<t.length;i++)h=((h<<5)+h+t.charCodeAt(i))>>>0;return 'p'+h.toString(36)+t.length.toString(36);}
 function localityFromText(t){t=' '+String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ';const hit=HYD_LOCALITIES.map(a=>[a,t.indexOf(' '+a.toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ')]).filter(x=>x[1]>=0).sort((a,b)=>a[1]-b[1])[0];if(!hit)return '';return hit[0]==='HITEC City'||hit[0]==='Mindspace'||hit[0]==='Kokapet Neopolis'?(hit[0]==='Kokapet Neopolis'?'Kokapet':'Hitech City'):hit[0]==='Raidurgam'?'Raidurg':hit[0];}
 /* Raw post text is only seen in the browser during collection; remember just the locality per post so city-wide leads can be split by area. */
-window.deskNotePostAreas=(posts)=>{const add={};for(const p of posts||[]){const loc=localityFromText(p.text);if(loc&&p.sourceUrl)add[postKey(p.sourceUrl)]=loc;}if(Object.keys(add).length){S.postAreas={...(S.postAreas||{}),...add};fdb.doc('config/fbPostAreas').set(add,{merge:true}).catch(()=>{});}};
+window.deskNotePostAreas=(posts)=>{const add={};for(const p of posts||[]){const loc=localityFromText(p.text);if(loc&&p.sourceUrl)add[postKey(p.sourceUrl)]=loc;}BL.capture(posts);if(Object.keys(add).length){S.postAreas={...(S.postAreas||{}),...add};fdb.doc('config/fbPostAreas').set(add,{merge:true}).catch(()=>{});}};
 function pickLocality(r,txt){const loc=String(r.location?.locality||'').trim(),city=String(r.location?.city||'').trim();if(loc&&loc.toLowerCase()!==city.toLowerCase()&&loc.toLowerCase()!=='hyderabad')return loc;
  const noted=(S.postAreas||{})[postKey(r.sourceUrl)];if(noted)return noted;
  const soc=areaFor(r.society||'');if(soc)return soc.split('/')[0].trim();const t=' '+String([r.society,r.title,txt].join(' ')).toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ';
