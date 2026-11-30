@@ -662,8 +662,8 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-firestore-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-storage-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
-<link rel="stylesheet" href="/discovery.css?v=147">
-<script src="/discovery.js?v=147"></script>
+<link rel="stylesheet" href="/discovery.css?v=149">
+<script src="/discovery.js?v=149"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
@@ -2278,7 +2278,12 @@ document.addEventListener('submit',async ev=>{if(ev.target.id!=='sgform')return;
  SG.busy=false;render(true);});
 /* City-wide collection: groups are joined per city; each lead gets its locality from the post so area-limited team members only see their areas. */
 const HYD_LOCALITIES=['Gachibowli','Kondapur','Madhapur','Hitech City','HITEC City','Financial District','Nanakramguda','Kokapet','Narsingi','Puppalaguda','Manikonda','Nallagandla','Tellapur','Kollur','Gopanpally','Lingampally','Chandanagar','Miyapur','Bachupally','Nizampet','Kukatpally','KPHB','Jubilee Hills','Banjara Hills','Film Nagar','Raidurg','Raidurgam','Khajaguda','Shaikpet','Tolichowki','Mehdipatnam','Attapur','Begumpet','Ameerpet','Somajiguda','Secunderabad','Kompally','Uppal','LB Nagar','Kothapet','Dilsukhnagar','Gandipet','Osman Nagar','Serilingampally','Hafeezpet','Hydernagar','Pragathi Nagar','Moosapet','Erragadda','SR Nagar','Panjagutta','Mokila','Shamshabad','Adibatla','Pocharam','Kokapet Neopolis','Mindspace'];
+function postKey(u){let h=5381;const t=String(u||'').replace(/[?#].*$/,'').replace(/\/$/,'');for(let i=0;i<t.length;i++)h=((h<<5)+h+t.charCodeAt(i))>>>0;return 'p'+h.toString(36)+t.length.toString(36);}
+function localityFromText(t){t=' '+String(t||'').toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ';const hit=HYD_LOCALITIES.map(a=>[a,t.indexOf(' '+a.toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ')]).filter(x=>x[1]>=0).sort((a,b)=>a[1]-b[1])[0];if(!hit)return '';return hit[0]==='HITEC City'||hit[0]==='Mindspace'||hit[0]==='Kokapet Neopolis'?(hit[0]==='Kokapet Neopolis'?'Kokapet':'Hitech City'):hit[0]==='Raidurgam'?'Raidurg':hit[0];}
+/* Raw post text is only seen in the browser during collection; remember just the locality per post so city-wide leads can be split by area. */
+window.deskNotePostAreas=(posts)=>{const add={};for(const p of posts||[]){const loc=localityFromText(p.text);if(loc&&p.sourceUrl)add[postKey(p.sourceUrl)]=loc;}if(Object.keys(add).length){S.postAreas={...(S.postAreas||{}),...add};fdb.doc('config/fbPostAreas').set(add,{merge:true}).catch(()=>{});}};
 function pickLocality(r,txt){const loc=String(r.location?.locality||'').trim(),city=String(r.location?.city||'').trim();if(loc&&loc.toLowerCase()!==city.toLowerCase()&&loc.toLowerCase()!=='hyderabad')return loc;
+ const noted=(S.postAreas||{})[postKey(r.sourceUrl)];if(noted)return noted;
  const soc=areaFor(r.society||'');if(soc)return soc.split('/')[0].trim();const t=' '+String([r.society,r.title,txt].join(' ')).toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ';
  const hit=HYD_LOCALITIES.map(a=>[a,t.indexOf(' '+a.toLowerCase().replace(/[^a-z0-9]+/g,' ')+' ')]).filter(x=>x[1]>=0).sort((a,b)=>a[1]-b[1])[0];
  return hit?(hit[0]==='HITEC City'||hit[0]==='Mindspace'?'Hitech City':hit[0]==='Raidurgam'?'Raidurg':hit[0]):(loc||city||'Hyderabad');}
@@ -2287,7 +2292,7 @@ async function deskImportDiscovery(r){const c=r.verification?.contact?.phone?r.v
  const kind=r.kind==='property'?'owner':'tenant';const same=l=>String(l.phone||'').replace(/\D/g,'').slice(-10)===ph;const amt0=String((kind==='owner'?r.rent:r.budget)||'');
  /* One phone can post many different homes (usually a broker): homes only merge when the same flat/society and rent match. Tenants merge by phone. */
  const ex=S.leads.find(l=>l.discoveryId===r.id)||S.leads.find(l=>l.kind===kind&&same(l)&&(kind==='tenant'||(r.unit?String(l.unit||'')===String(r.unit):String(l.society||'').toLowerCase()===String(r.society||'').toLowerCase()&&String(l.amountText||'').replace(/\D/g,'')===amt0)));
- if(ex)return ex.id;
+ if(ex){const cityWide=/^hyderabad$/i.test(String(ex.locality||'').trim())||!ex.locality;if(cityWide){const better=pickLocality(r,[r.title,r.description].join(' '));if(better&&!/^hyderabad$/i.test(better)){ex.locality=better;await writeLead(ex,{}).catch(()=>{});}}return ex.id;}
  const amt=kind==='owner'?r.rent:r.budget;const l=newLead(kind);const txt=[r.title,r.description,c.name].join(' ');const broker=/\b(broker(age)?|agent|commission|realtor|consultant|property dealer|real estate)\b/i.test(txt)&&!/\b(no|without|zero)\s+(broker(age)?|commission)\b/i.test(txt);const multi=(window.PHONE_POSTS?.get(ph)||0)>1||S.leads.some(l=>l.kind==='owner'&&same(l));if(broker||(kind==='owner'&&multi)){l.isBroker=true;l.posterType='agent';}else{l.posterType='owner_or_tenant';}
  Object.assign(l,{name:String(c.name||'').slice(0,80),phone:ph,society:r.society||'',locality:pickLocality(r,txt),unit:r.unit||'',requirement:[r.bhk&&(r.bhk+(/bhk|rk/i.test(r.bhk)?'':' BHK')),r.furnishing,r.scope].filter(Boolean).join(' '),
   amountText:amt?'₹'+Number(amt).toLocaleString('en-IN'):'',source:'Facebook leads · '+(r.sourceName||'collector'),sourceUrl:r.sourceUrl||'',notes:String(r.description||'').slice(0,1500),discoveryId:r.id,listedAt:r.listedAt||null,
@@ -2447,6 +2452,7 @@ render(true);
  else{fdb.doc('access/'+myKey()).onSnapshot(d=>{S.myAccess=d.exists?d.data():null;render();},()=>{});fdb.collection('payments').where('who','==',myKey()).onSnapshot(s=>{S.myPayments=s.docs.map(d=>d.data()).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));if(S.view==='profile')render();},()=>{});}
  if(FB.admin){fdb.collection('access').onSnapshot(s=>{S.team=s.docs.map(d=>d.id).sort();S.access=Object.fromEntries(s.docs.map(d=>[d.id,d.data()]));queueReconcile();if(S.view==='helpers')render();},()=>{});fdb.collection('profiles').onSnapshot(s=>{S.profiles=Object.fromEntries(s.docs.map(d=>[d.id,d.data()]));if(S.view==='helpers')render();},()=>{});}
  db.doc('config/societyAreas').onSnapshot(s=>{S.societyAreas=s.exists?s.data():{};},()=>{});
+ db.doc('config/fbPostAreas').onSnapshot(s=>{S.postAreas=s.exists?s.data():{};},()=>{});
  db.doc('config/online').onSnapshot({includeMetadataChanges:true},s=>{if(!s.metadata.fromCache){clearTimeout(timer);conn.textContent='Saved online';dot.classList.remove('warn');}},()=>{});
  db.doc('config/sources').onSnapshot(s=>{S.sources=s.exists?s.data():null;if(S.view==='helpers')render();},()=>{});
  (FB.admin?db.collection('leads'):db.collection('leads').where('viewers','array-contains',String(FB.user.email).toLowerCase())).onSnapshot(snap=>{

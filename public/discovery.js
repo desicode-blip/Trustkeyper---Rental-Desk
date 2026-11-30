@@ -41,6 +41,7 @@
     try {
       do {
         const {result} = await agentRequest(sessionId ? 'continue' : 'collect', location, 90000, {sessionId, groups, daily: options.daily === true});
+        try {window.deskNotePostAreas?.(result.posts || []);} catch (err) {}
         sessionId = result.sessionId; done = result.done !== false; stopReason = result.stopReason || ''; batches++;
         if (result.groupObservations?.length) {
           const observed = await call({action: 'observeFacebookGroups', location, groups: result.groupObservations});
@@ -255,7 +256,7 @@
           row.read = seen.length;
           let groups = (await call({action: 'facebookGroups', location})).groups || [];
           if (seen.length) groups = (await call({action: 'observeFacebookGroups', location, groups: seen})).groups;
-          const want = new Set([...groups.filter(g => g.selected).map(g => g.url), ...seen.filter(g => ['member', 'pending'].includes(g.membership)).map(g => g.url)]);
+          const want = new Set([...groups.filter(g => g.selected).map(g => g.url), ...seen.filter(g => ['member', 'pending'].includes(g.membership) || /public/i.test(g.visibility || '')).map(g => g.url)]);
           groups = (await call({action: 'selectFacebookGroups', location, urls: [...want].filter(u => groups.some(g => g.url === u))})).groups;
           const old = D.watches.find(w => w.location?.key === location.key);
           const sources = [...new Set([...(old?.sources || []), 'facebook'])];
@@ -277,6 +278,18 @@
     return `<section class="panel fl-panel"><div class="row"><h2>${ic('layers')} Your group list, area by area</h2><span class="grow"></span>${B.running ? '<button class="btn" data-discovery="bulkStop">' + ic('pause') + ' Pause</button>' : '<button class="btn link" data-discovery="bulkClose">Hide</button>'}</div>
       <p class="place">Groups from your sheet, sorted into areas by their names. City-wide groups go to “Hyderabad”. Each area is saved as a daily schedule and collected with the same rules as automatic groups.</p>${B.note ? `<div class="fl-banner warn">${ic('alert-triangle')} ${e(B.note)}</div>` : ''}
       <div class="fl-table">${B.areas.map(a => `<div class="fl-trow"><div><b>${a.num ? '#' + a.num + ' ' : ''}${e(a.label)}</b><small>${a.total} groups · ${a.read} read · <span class="fl-ok">${a.joined} joined</span>${a.pending ? ' · ' + a.pending + ' waiting approval' : ''}${a.notJoined ? ' · ' + a.notJoined + ' not joined' : ''}${a.failed ? ' · ' + a.failed + ' could not read (' + Object.entries(a.reasons).map(([k, v]) => e(k) + ' ×' + v).join(', ') + ')' : ''}${a.selected != null ? ' · ' + a.selected + ' collecting' : ''}</small>${a.error ? `<small class="fl-warn-t">${e(a.error)}</small>` : ''}</div><span class="fl-pill ${a.status === 'done' ? 'ok' : a.status === 'error' ? 'bad' : 'info'}">${a.status === 'done' ? ic('calendar-check') + ' Scheduled' : a.status === 'error' ? 'Error' : a.status === 'saving' ? 'Saving…' : 'Waiting'}</span></div>`).join('')}</div></section>`;
+  }
+
+  // Select every readable group of an area (joined, pending or public) and optionally collect it now.
+  async function selectReadable(loc, collect) {
+    const {location} = await call({action: 'resolve', location: loc});
+    let groups = (await call({action: 'facebookGroups', location})).groups || [];
+    const urls = groups.filter(g => g.selected || ['member', 'pending'].includes(g.membership) || /public/i.test(g.visibility || '')).map(g => g.url);
+    groups = (await call({action: 'selectFacebookGroups', location, urls})).groups;
+    const picked = groups.filter(g => g.selected);
+    D.notice = `${picked.length} of ${groups.length} groups in ${locationLabel(location)} are now collected (joined + public).`; redraw();
+    if (collect) {D.dtab = 'leads'; D.location = location; await collectInBrowser(location, picked.map(g => ({url: g.url, name: g.name})), {backfill: queueCapable()}); await refresh().catch(() => {});}
+    return {total: groups.length, selected: picked.length, public: groups.filter(g => /public/i.test(g.visibility || '')).length, member: groups.filter(g => g.membership === 'member').length};
   }
   function ensureGroups() {
     const area = String(D.city || '').trim().length > 1 && String(D.locality || '').trim().length > 1;
@@ -1254,5 +1267,5 @@
     }
   });
 
-  window.AreaDiscovery = {view, onRender, bulkAssign: (plan, opts) => {bulkAssign(plan, opts).catch(err => {D.error = err.message; redraw();}); return 'started';}, state: () => ({bulk: D.bulk, busy: D.busy, browserBusy: D.browserBusy, browserNotice: D.browserNotice, queued: D.groupAddQueued})};
+  window.AreaDiscovery = {view, onRender, selectReadable: (loc, collect) => selectReadable(loc, collect).then(r => (window.__sel = r), err => (window.__sel = {error: err.message})) && 'started', bulkAssign: (plan, opts) => {bulkAssign(plan, opts).catch(err => {D.error = err.message; redraw();}); return 'started';}, state: () => ({bulk: D.bulk, busy: D.busy, browserBusy: D.browserBusy, browserNotice: D.browserNotice, queued: D.groupAddQueued})};
 })();
