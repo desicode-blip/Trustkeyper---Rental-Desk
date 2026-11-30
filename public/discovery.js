@@ -252,11 +252,11 @@
         const row = B.areas[k]; row.status = 'saving'; D.busy = `Saving groups and schedule for ${row.label}…`; redraw();
         try {
           const {location} = await call({action: 'resolve', location: {stateCode: a.stateCode || 'TS', city: a.city || 'Hyderabad', locality: a.locality}});
-          const seen = a.groups.map(g => cache.get(g.url)).filter(Boolean);
+          const seen = a.groups.map(g => cache.get(g.url)).filter(Boolean).map(g => ({...g, name: g.name && g.name !== 'Selected group' ? g.name : 'Facebook group ' + g.url.split('/groups/')[1].replace(/\/$/, '')}));
           for (const g of seen) {const o = groupOutcome(g); row.read++; if (o.cat === 'joined') row.joined++; else if (o.cat === 'pending') row.pending++; else if (o.cat === 'needJoin') row.notJoined++; else {row.failed++; row.reasons[o.reason] = (row.reasons[o.reason] || 0) + 1;}}
           row.read = seen.length;
           let groups = (await call({action: 'facebookGroups', location})).groups || [];
-          if (seen.length) groups = (await call({action: 'observeFacebookGroups', location, groups: seen})).groups;
+          for (let k = 0; k < seen.length; k += 100) groups = (await call({action: 'observeFacebookGroups', location, groups: seen.slice(k, k + 100)})).groups;
           const want = new Set([...groups.filter(g => g.selected).map(g => g.url), ...seen.filter(g => ['member', 'pending'].includes(g.membership) || /public/i.test(g.visibility || '')).map(g => g.url)]);
           groups = (await call({action: 'selectFacebookGroups', location, urls: [...want].filter(u => groups.some(g => g.url === u))})).groups;
           const old = D.watches.find(w => w.location?.key === location.key);
@@ -1344,5 +1344,5 @@
     }
   });
 
-  window.AreaDiscovery = {view, onRender, groupsFor: loc => call({action: 'resolve', location: loc}).then(({location}) => call({action: 'facebookGroups', location})).then(r => (window.__groups = r.groups)), joinMany: (loc, urls, gap) => {joinMany(loc, urls, gap).then(r => (window.__join = r), err => (window.__join = {error: err.message})); return 'started';}, selectReadable: (loc, collect) => selectReadable(loc, collect).then(r => (window.__sel = r), err => (window.__sel = {error: err.message})) && 'started', bulkAssign: (plan, opts) => {bulkAssign(plan, opts).catch(err => {D.error = err.message; redraw();}); return 'started';}, state: () => ({bulk: D.bulk, busy: D.busy, browserBusy: D.browserBusy, browserNotice: D.browserNotice, queued: D.groupAddQueued})};
+  window.AreaDiscovery = {view, onRender, releaseAgent: async loc => {const {location} = await call({action: 'resolve', location: loc}); try {const r = (await agentRequest('collect', location, 90000, {groups: []})).result || {}; if (r.sessionId) await agentRequest('pause', location, 15000, {sessionId: r.sessionId}); return 'paused ' + (r.sessionId || 'none');} catch (err) {return 'err ' + err.message;}}, groupsFor: loc => call({action: 'resolve', location: loc}).then(({location}) => call({action: 'facebookGroups', location})).then(r => (window.__groups = r.groups)), joinMany: (loc, urls, gap) => {joinMany(loc, urls, gap).then(r => (window.__join = r), err => (window.__join = {error: err.message})); return 'started';}, selectReadable: (loc, collect) => selectReadable(loc, collect).then(r => (window.__sel = r), err => (window.__sel = {error: err.message})) && 'started', bulkAssign: (plan, opts) => {bulkAssign(plan, opts).catch(err => {D.error = err.message; redraw();}); return 'started';}, state: () => ({bulk: D.bulk, busy: D.busy, browserBusy: D.browserBusy, browserNotice: D.browserNotice, queued: D.groupAddQueued})};
 })();
