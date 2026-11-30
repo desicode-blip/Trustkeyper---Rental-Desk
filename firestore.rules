@@ -6,7 +6,7 @@ service cloud.firestore {
     // A person is keyed by their email, or by phone (+91…) when they signed in with a phone number.
     function me() { return email() != '' ? email() : phone(); }
     function signedIn() { return request.auth != null && (request.auth.token.get('email_verified', false) == true || phone() != ''); }
-    function isAdmin() { return signedIn() && email() in ['info@trustkeyper.com', 'amanmaheshwari900@gmail.com']; }
+    function isAdmin() { return signedIn() && email() in ['info@trustkeyper.com', 'amanmaheshwari900@gmail.com', 'ajay@trustkeyper.com']; }
     function accessDoc() { return get(/databases/$(database)/documents/access/$(me())).data; }
     function isListed() { return signedIn() && me() != '' && exists(/databases/$(database)/documents/access/$(me())); }
     // Paid: free members always; billed members only until their paid-up date.

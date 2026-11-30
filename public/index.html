@@ -662,12 +662,12 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-firestore-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-storage-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
-<link rel="stylesheet" href="/discovery.css?v=149">
-<script src="/discovery.js?v=149"></script>
+<link rel="stylesheet" href="/discovery.css?v=153">
+<script src="/discovery.js?v=153"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
-const ADMINS=['info@trustkeyper.com','amanmaheshwari900@gmail.com'];
+const ADMINS=['info@trustkeyper.com','amanmaheshwari900@gmail.com','ajay@trustkeyper.com'];
 const FB={user:null,admin:false};
 const fdb=firebase.firestore();
 try{fdb.settings({ignoreUndefinedProperties:true,merge:true});}catch(e){}
@@ -2313,7 +2313,9 @@ async function collectorSync(force){if(COLLECT_SYNC_BUSY||!FB.admin||S.viewAs||!
  }catch(e){console.warn('collector sync',e);}finally{COLLECT_SYNC_BUSY=false;}}
 setInterval(()=>collectorSync(false),5*60000);
 window.deskAutoImport=async function(records){if(!FB.admin||S.viewAs)return;let n=0;window.PHONE_POSTS=new Map();for(const r of records||[]){if(r?.kind!=='property')continue;const p=String((r.verification?.contact?.phone||r.contact?.phone)||'').replace(/\D/g,'').slice(-10);if(p)window.PHONE_POSTS.set(p,(window.PHONE_POSTS.get(p)||0)+1);}
- for(const r of records||[]){if(!r||AUTOIMP.has(r.id))continue;const v=r.verification;const loc=r.location||{};if(!(loc.stateCode==='TS'||/hyderabad|secunderabad|cyberabad|rangareddy|ranga reddy|medchal|sangareddy/i.test([loc.city,loc.state].join(' '))))continue;
+ const FS=window.fbSettings||{maxAgeOn:true,maxAgeDays:4};const cutoff=FS.maxAgeOn?Date.now()-Number(FS.maxAgeDays||4)*86400000:0;const when=r=>Date.parse(r?.listedAt||r?.firstSeenAt||r?.createdAt||'')||Date.now();
+ records=[...(records||[])].sort((a,b)=>when(b)-when(a));
+ for(const r of records||[]){if(!r||AUTOIMP.has(r.id))continue;if(cutoff&&when(r)<cutoff)continue;const v=r.verification;const loc=r.location||{};if(!(loc.stateCode==='TS'||/hyderabad|secunderabad|cyberabad|rangareddy|ranga reddy|medchal|sangareddy/i.test([loc.city,loc.state].join(' '))))continue;
   if(v?.decision==='rejected'||['rented','not_looking'].includes(v?.availability))continue;
   const c=v?.contact?.phone?v.contact:(r.contact||{});if(!/^[6-9]\d{9}$/.test(String(c.phone||'').replace(/\D/g,'').slice(-10)))continue;
   if(S.leads.some(l=>l.discoveryId===r.id)){AUTOIMP.add(r.id);continue;}

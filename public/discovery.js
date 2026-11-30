@@ -24,6 +24,7 @@
     const pending = agentRequests.get(event.data.id);
     if (!pending) return;
     clearTimeout(pending.timer); agentRequests.delete(event.data.id);
+    if (event.data.error && /EXTENSION_RELOADED|context invalidated/i.test(event.data.error)) {D.extStale = true; D.browserReady = false; redraw(); pending.reject(new Error('The Chrome extension was updated. Refresh this page to reconnect.')); return;}
     if (event.data.error) pending.reject(new Error(event.data.error)); else pending.resolve(event.data);
   });
   function agentRequest(action, location, timeout = 90000, options = {}) {
@@ -290,6 +291,64 @@
     D.notice = `${picked.length} of ${groups.length} groups in ${locationLabel(location)} are now collected (joined + public).`; redraw();
     if (collect) {D.dtab = 'leads'; D.location = location; await collectInBrowser(location, picked.map(g => ({url: g.url, name: g.name})), {backfill: queueCapable()}); await refresh().catch(() => {});}
     return {total: groups.length, selected: picked.length, public: groups.filter(g => /public/i.test(g.visibility || '')).length, member: groups.filter(g => g.membership === 'member').length};
+  }
+
+  // ---- Collection rules + zero-token auto-run timer (runs only while this desk tab is open) ----
+  const FS_DEF = {maxAgeOn: true, maxAgeDays: 4, autoOn: true, autoHours: 3};
+  function fsInit() {
+    if (D.fsInit || typeof fdb === 'undefined') return; D.fsInit = true;
+    window.fbSettings = {...FS_DEF};
+    fdb.doc('config/fbSettings').onSnapshot(d => {D.fs = {...FS_DEF, ...(d.exists ? d.data() : {})}; window.fbSettings = D.fs; redraw();}, () => {});
+    setInterval(autoTick, 5 * 60000); setTimeout(autoTick, 60000);
+  }
+  async function fsSave(patch) {D.fs = {...(D.fs || FS_DEF), ...patch}; window.fbSettings = D.fs; redraw(); try {await fdb.doc('config/fbSettings').set(patch, {merge: true});} catch (err) {D.error = 'Could not save setting: ' + err.message; redraw();}}
+  async function autoTick() {
+    const F = D.fs || FS_DEF; if (!F.autoOn || !FB.admin || D.busy || D.browserBusy || D.bulk?.running || !D.browserReady || D.extStale) return;
+    let user = null; try {user = window.stageApp().auth().currentUser;} catch (err) {} if (!user) return;
+    const h = new Date().getHours() + new Date().getMinutes() / 60; if (h >= 8.75 && h < 10) return; // leave the 9:00 AM daily run alone
+    const every = Math.max(1, Number(F.autoHours) || 3) * 3600000;
+    let last = 0; try {last = (await fdb.doc('config/fbAutoRun').get()).data()?.at || 0;} catch (err) {}
+    if (Date.now() - last < every) return;
+    try {await fdb.doc('config/fbAutoRun').set({at: Date.now(), by: FB.user?.email || ''});} catch (err) {return;}
+    D.autoNote = 'Auto-run started ' + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'});
+    if (!D.catalog) await loadCatalog();
+    for (const w of schVisible().filter(x => x.enabled && x.sources.includes('facebook'))) {
+      if (D.busy || D.browserBusy) break;
+      try {const groups = (await call({action: 'facebookGroups', location: w.location})).groups.filter(g => g.selected).map(g => ({url: g.url, name: g.name})); await collectInBrowser(w.location, groups, {backfill: queueCapable()});} catch (err) {D.autoNote = 'Auto-run: ' + err.message;}
+    }
+    D.autoNote = 'Last auto-run finished ' + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'}); redraw();
+  }
+  function rulesHtml() {
+    const F = D.fs || FS_DEF;
+    return `<section class="panel fl-panel"><h2>${ic('sliders-horizontal')} Collection rules</h2>
+      <div class="fl-rule"><label class="fl-switch"><input type="checkbox" data-fs="maxAgeOn" ${F.maxAgeOn ? 'checked' : ''}><span></span></label><div><b>Only add recent leads</b><small>Skip posts older than the number of days below. Newest leads are always added first.</small></div><label class="fl-num"><input type="number" min="1" max="60" data-fs="maxAgeDays" value="${e(F.maxAgeDays)}" ${F.maxAgeOn ? '' : 'disabled'}> days</label></div>
+      <div class="fl-rule"><label class="fl-switch"><input type="checkbox" data-fs="autoOn" ${F.autoOn ? 'checked' : ''}><span></span></label><div><b>Auto-run while this tab is open</b><small>Collects all active schedules again every few hours. Free: runs in your Chrome, no AI credits. Skips 8:45–10:00 AM so the 9:00 AM daily run is not repeated.</small></div><label class="fl-num">every <input type="number" min="1" max="24" data-fs="autoHours" value="${e(F.autoHours)}" ${F.autoOn ? '' : 'disabled'}> h</label></div>
+      ${D.autoNote ? `<p class="fl-note">${ic('clock')} ${e(D.autoNote)}</p>` : ''}</section>`;
+  }
+  // Send join requests for many groups (explicitly authorised by an admin). Groups that ask questions are left open in Chrome tabs.
+  async function joinMany(loc, urls, gap = 20000) {
+    const {location} = await call({action: 'resolve', location: loc});
+    const out = {joined: 0, pending: 0, questions: [], failed: [], done: 0, total: urls.length}; window.__join = out;
+    D.busy = 'Sending join requests…'; redraw();
+    try {
+      for (const url of urls) {
+        if (D.joinStop) break;
+        D.busy = `Sending join requests ${out.done + 1} of ${urls.length}…`; redraw();
+        try {
+          const r = (await agentRequest('joinGroups', location, 120000, {groups: [{url, name: 'Selected group'}], confirmJoin: true})).result || {};
+          const g = (r.groups || [])[0] || {};
+          if (r.groups?.length) {try {await call({action: 'observeFacebookGroups', location, groups: r.groups});} catch (err) {}}
+          if (r.requiresAction || g.status === 'questions_required') out.questions.push(url);
+          else if (g.membership === 'member') out.joined++;
+          else if (g.membership === 'pending') out.pending++;
+          else out.failed.push([url, g.status || g.membership || 'unknown']);
+          if (['login_required', 'access_blocked'].includes(g.status)) {out.stopped = g.status; break;}
+        } catch (err) {out.failed.push([url, err.message]); if (/finish the current|already running/i.test(err.message)) await new Promise(r => setTimeout(r, 20000));}
+        out.done++;
+        if (out.done < urls.length) await new Promise(r => setTimeout(r, gap + Math.random() * gap));
+      }
+    } finally {D.busy = ''; redraw();}
+    return out;
   }
   function ensureGroups() {
     const area = String(D.city || '').trim().length > 1 && String(D.locality || '').trim().length > 1;
@@ -997,6 +1056,7 @@
     const when = r => String(r.listedAt || r.firstSeenAt || r.createdAt || r.lastSeenAt || '');
     const results = D.records.filter(r => (D.kind === 'all' || r.kind === D.kind) && (D.sourceFilter === 'all' || r.sourceId === D.sourceFilter)).sort((a, b) => when(b).localeCompare(when(a)));
     if (D.catalog) prefillArea();
+    fsInit();
     const tab = D.dtab || 'areas';
     const scheds = D.catalog ? schVisible() : [], active = scheds.filter(w => w.enabled).length;
     const user = (() => {try {return window.stageApp().auth().currentUser?.email || '';} catch (err) {return '';}})();
@@ -1013,6 +1073,7 @@
         <button class="fl-stat ${D.facebookGroups.some(g => g.membership === 'member') ? 'ok' : 'warn'}" data-discovery="tab" data-tab="groups">${ic('users')}<span><small>Groups ${D.groupLocation ? 'in ' + e(D.groupLocation.locality) : ''}</small><b>${D.facebookGroups.length ? `${D.facebookGroups.filter(g => g.membership === 'member').length} joined · ${D.facebookGroups.filter(g => g.selected).length} collecting` : 'Choose an area'}</b></span></button>
       </div>
       ${running ? `<div class="fl-banner run"><span class="fl-spin"></span><span class="grow">${e(running)}</span>${stopBtn}</div>` : D.notice ? `<div class="fl-banner info">${ic('info')}<span class="grow">${e(D.notice)}</span></div>` : ''}
+      ${D.extStale ? `<div class="fl-banner warn">${ic('rotate-cw')}<span class="grow">The Chrome extension was updated. Refresh this page to reconnect.</span><button class="btn" onclick="location.reload()">${ic('rotate-cw')} Refresh</button></div>` : ''}
       ${D.error ? `<div class="fl-banner bad" role="alert">${ic('alert-triangle')}<span class="grow">${e(D.error)}</span><button class="btn link" data-discovery="errClose">Dismiss</button></div>` : ''}
       <details class="fl-how" ${D.howOpen ? 'open' : ''}><summary>${ic('help-circle')} How this works</summary><ol class="fl-steps">
         <li><span>${ic('map-pin')}</span><b>Pick an area</b><small>State, city and locality</small></li>
@@ -1034,7 +1095,7 @@
         ${D.places.length ? `<div class="discovery-places">${D.places.map((pl, i) => `<button class="btn" data-discovery="place" data-index="${i}" ${disabled}><b>${e(pl.displayName?.text)}</b><small>${e(pl.formattedAddress)}</small></button>`).join('')}</div>` : ''}
         ${D.placeAddress ? `<p class="place">${ic('check')} Using: ${e(D.placeAddress)}</p>` : ''}
       </section>
-      <section class="panel fl-panel">${watchesHtml()}${discoveredAreasHtml()}${D.areaNotice && !D.areaBusy ? `<p class="fl-note">${e(D.areaNotice)}</p>` : ''}</section>`;
+      <section class="panel fl-panel">${(() => {const F = D.fs || FS_DEF; return `<p class="fl-note">${ic('sliders-horizontal')} ${F.maxAgeOn ? 'Only leads from the last ' + e(F.maxAgeDays) + ' days are added' : 'Leads of any age are added'} · ${F.autoOn ? 'auto-run every ' + e(F.autoHours) + ' h while this tab is open' : 'auto-run off'} · <button class="btn link" data-discovery="tab" data-tab="setup">Change</button></p>`;})()}${watchesHtml()}${discoveredAreasHtml()}${D.areaNotice && !D.areaBusy ? `<p class="fl-note">${e(D.areaNotice)}</p>` : ''}</section>`;
     else if (tab === 'groups') body = `<section class="panel fl-panel">${facebookGroupsHtml()}</section>`;
     else if (tab === 'leads') body = D.location ? `<section class="panel fl-panel"><div class="row"><div><button class="btn link" data-discovery="leadsBack">${ic('arrow-left')} All areas</button><h2>${ic('inbox')} Leads in ${e(locationLabel(D.location))} <small class="place">· newest first</small></h2><p class="place">${D.records.length} loaded · ${D.records.filter(r => r.kind === 'property').length} homes · ${D.records.filter(r => r.kind === 'tenant').length} tenant requests${D.nextCursor ? ' · more available' : ''}. Leads with a phone number are already in the desk.</p></div><span class="grow"></span><button class="btn" data-discovery="refresh" ${disabled}>${ic('refresh-cw')} Refresh</button></div>
         <div class="fl-filters">${[['all', 'All'], ['property', 'Homes'], ['tenant', 'Tenants']].map(([id, n]) => `<button class="fl-chipbtn ${D.kind === id ? 'on' : ''}" data-discovery="kindF" data-k="${id}">${n}</button>`).join('')}<span class="grow"></span><label class="fl-mini">Source <select class="filter" data-discovery-field="sourceFilter"><option value="all">All</option>${sources.map(x => `<option value="${x.id}" ${D.sourceFilter === x.id ? 'selected' : ''}>${e(x.name)}</option>`).join('')}</select></label><label class="fl-mini"><input type="checkbox" data-discovery-field="showImages" ${D.showImages ? 'checked' : ''}> Photos</label></div>
@@ -1048,9 +1109,9 @@
         <label class="discovery-check"><input type="checkbox" data-discovery-field="media" ${D.media ? 'checked' : ''}> I have rights to store the included image links.</label>
         <div class="row"><label class="btn">${ic('upload')} Choose file<input type="file" id="discovery-file" accept="application/json,.json" class="sr" ${disabled}></label><span class="place">${D.rows ? e(D.filename) + ' · ' + D.rows.length + ' records' : 'No file chosen'}</span><span class="grow"></span><button class="btn primary" data-discovery="import" ${!D.rows || !D.authorized || D.reference.trim().length < 5 || D.busy ? 'disabled' : ''}>${ic('upload')} Import</button></div>
         ${D.importResult?.errors.length ? `<ul class="discovery-warning">${D.importResult.errors.map(er => `<li>Row ${er.row}: ${e(er.message)}</li>`).join('')}</ul>` : ''}</section>`;
-    else body = `<section class="panel fl-panel"><div class="row"><h2>${ic('puzzle')} Chrome extension</h2><span class="fl-pill ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}">${extOk ? (extOld ? 'Update needed' : 'Connected') : 'Not connected'}${ver ? ' · ' + e(ver) : ''}</span><span class="grow"></span><button class="btn" data-discovery="agentCheck" ${D.browserBusy ? 'disabled' : ''}>${ic('plug-zap')} Check connection</button></div>
+    else body = rulesHtml() + `<section class="panel fl-panel"><div class="row"><h2>${ic('puzzle')} Chrome extension</h2><span class="fl-pill ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}">${extOk ? (extOld ? 'Update needed' : 'Connected') : 'Not connected'}${ver ? ' · ' + e(ver) : ''}</span><span class="grow"></span><button class="btn" data-discovery="agentCheck" ${D.browserBusy ? 'disabled' : ''}>${ic('plug-zap')} Check connection</button></div>
         <p class="place">The extension reads Facebook with your own signed-in Chrome. It never receives your passwords.</p>
-        ${extOld ? `<div class="fl-banner warn">${ic('rotate-cw')} Open <b>chrome://extensions</b>, click reload ↻ on “TrustKeyper Rental Desk browser agent”, then refresh this page.</div>` : ''}
+        ${extOk && !/^0\.4\.([4-9]|\d\d)|^0\.[5-9]|^[1-9]/.test(ver) ? `<div class="fl-banner warn">${ic('rotate-cw')}<span class="grow">A newer extension is on this computer. Open <b>chrome://extensions</b> and click reload ↻ on “TrustKeyper Rental Desk browser agent” once. After that, updates install from here.</span></div>` : extOk ? `<div class="row"><button class="btn" data-discovery="agentReload">${ic('rotate-cw')} Apply extension update</button><span class="place">Reloads the extension from its folder, then this page.</span></div>` : ''}
         <ol class="fl-list"><li>Open <b>chrome://extensions</b> and switch on <b>Developer mode</b>.</li><li>Click <b>Load unpacked</b> and choose the folder <b>RentalDesk-Facebook-Extension</b> (in Downloads › TrustKeyper-Collector-Handoff).</li><li>Use the Chrome profile where Facebook is signed in, then refresh this page.</li></ol>
         ${D.browserNotice && !D.browserBusy ? `<p class="fl-note">${e(D.browserNotice)}</p>` : ''}</section>
       <section class="panel fl-panel"><div class="row"><h2>${ic('user-round-check')} Collector account</h2><span class="grow"></span><button class="btn" data-act="sgout">${ic('log-out')} Switch account</button></div><p class="place">Signed in as <b>${e(user || '—')}</b>. Groups and schedules are saved under this account.</p></section>
@@ -1070,6 +1131,7 @@
   }
 
   document.addEventListener('change', event => {
+    if (event.target.dataset.fs) {const k = event.target.dataset.fs; fsSave({[k]: event.target.type === 'checkbox' ? event.target.checked : Math.max(1, Number(event.target.value) || 1)}); return;}
     if (event.target.dataset.schSrc !== undefined && D.sch) {const id = event.target.dataset.schSrc; event.target.checked ? D.sch.sources.add(id) : D.sch.sources.delete(id); redraw(); return;}
     if (event.target.dataset.sch && D.sch) {D.sch[event.target.dataset.sch] = event.target.value; return;}
     if (event.target.dataset.wizPick !== undefined && D.wiz) {const u = event.target.dataset.wizPick; event.target.checked ? D.wiz.sel.add(u) : D.wiz.sel.delete(u); const st = D.wiz.scroll = document.querySelector('.wz-list')?.scrollTop; redraw(); const l = document.querySelector('.wz-list'); if (l) l.scrollTop = st || 0; return;}
@@ -1144,6 +1206,7 @@
     case 'schOpen': schOpen(); break;
     case 'tab': D.dtab = button.dataset.tab; redraw(); window.scrollTo({top: 0}); if (D.dtab === 'groups') ensureGroups(); break;
     case 'errClose': D.error = ''; redraw(); break;
+    case 'agentReload': agentRequest('reloadAgent', undefined, 5000).catch(() => {}).finally(() => setTimeout(() => location.reload(), 2500)); break;
     case 'bulkStop': D.bulkStop = true; break;
     case 'bulkClose': D.bulk = null; redraw(); break;
     case 'leadsBack': D.location = null; D.records = []; D.jobs = []; D.nextCursor = null; redraw(); break;
@@ -1267,5 +1330,5 @@
     }
   });
 
-  window.AreaDiscovery = {view, onRender, selectReadable: (loc, collect) => selectReadable(loc, collect).then(r => (window.__sel = r), err => (window.__sel = {error: err.message})) && 'started', bulkAssign: (plan, opts) => {bulkAssign(plan, opts).catch(err => {D.error = err.message; redraw();}); return 'started';}, state: () => ({bulk: D.bulk, busy: D.busy, browserBusy: D.browserBusy, browserNotice: D.browserNotice, queued: D.groupAddQueued})};
+  window.AreaDiscovery = {view, onRender, groupsFor: loc => call({action: 'resolve', location: loc}).then(({location}) => call({action: 'facebookGroups', location})).then(r => (window.__groups = r.groups)), joinMany: (loc, urls, gap) => {joinMany(loc, urls, gap).then(r => (window.__join = r), err => (window.__join = {error: err.message})); return 'started';}, selectReadable: (loc, collect) => selectReadable(loc, collect).then(r => (window.__sel = r), err => (window.__sel = {error: err.message})) && 'started', bulkAssign: (plan, opts) => {bulkAssign(plan, opts).catch(err => {D.error = err.message; redraw();}); return 'started';}, state: () => ({bulk: D.bulk, busy: D.busy, browserBusy: D.browserBusy, browserNotice: D.browserNotice, queued: D.groupAddQueued})};
 })();

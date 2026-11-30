@@ -3,7 +3,7 @@ service firebase.storage {
   match /b/{bucket}/o {
     function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
     function isMember() {
-      return signedIn() && (request.auth.token.email.lower() in ['info@trustkeyper.com', 'amanmaheshwari900@gmail.com']
+      return signedIn() && (request.auth.token.email.lower() in ['info@trustkeyper.com', 'amanmaheshwari900@gmail.com', 'ajay@trustkeyper.com']
         || firestore.exists(/databases/(default)/documents/access/$(request.auth.token.email.lower())));
     }
     match /feedback/{file} {

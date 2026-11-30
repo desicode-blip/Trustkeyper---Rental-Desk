@@ -1,5 +1,5 @@
 globalThis.rentalDeskConfig = Object.freeze({
-  "version": "0.4.3",
+  "version": "0.4.4",
   "deskOrigins": [
     "https://rentaldesk.trustkeyper.com",
     "https://trustkeyper-rental-desk.web.app",

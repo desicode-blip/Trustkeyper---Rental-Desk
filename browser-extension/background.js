@@ -186,6 +186,8 @@ async function handle(message, sender) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   let origin; try {origin = new URL(sender.tab?.url).origin;} catch {return false;}
   if (!deskOrigins.has(origin)) return false;
+  // Lets the desk apply an updated extension from disk without opening chrome://extensions.
+  if (message.action === 'reloadAgent') {respond({result: {reloading: true}}); setTimeout(() => chrome.runtime.reload(), 300); return false;}
   if (message.action === 'ping') {respond({ready: true, version: rentalDeskConfig.version, features: ['broad_search', 'batches', 'group_membership', 'saved_queue', 'group_keywords']}); return false;}
   if (['collect', 'continue', 'ack', 'pause', 'discoverGroups', 'ackDiscovery'].includes(message.action) && !/^[a-f0-9]{32}$/.test(message.scope || '')) {
     respond({error: 'Refresh the staging page to activate the acknowledged queue protocol before collecting.'}); return false;

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Rental Desk Browser Collector",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Discover rental groups, request selected group memberships and collect visible rental posts after access is confirmed.",
   "permissions": [
     "scripting",
