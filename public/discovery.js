@@ -115,10 +115,10 @@
       ['joined', 'Added and joined', 'good', false],
       ['waiting', 'Still to check', 'info', false]];
     const signin = by('failed').some(r => r.fix === 'signin');
-    const fixBtn = r => r.fix === 'retry' ? `<button class="btn link" data-discovery="groupRetryOne" data-url="${e(r.url)}">Retry</button>`
+    const fixBtn = r => r.fix === 'retry' ? `<button class="btn link" data-discovery="${R.joining ? 'wizRetryOne' : 'groupRetryOne'}" data-url="${e(r.url)}">Retry</button>`
       : r.fix === 'signin' ? `<a class="btn link" href="https://www.facebook.com/" target="_blank" rel="noopener">Sign in ↗</a>`
       : `<a class="btn link" href="${e(r.url)}" target="_blank" rel="noopener">${r.fix === 'join' ? 'Open and join ↗' : 'Open group ↗'}</a>`;
-    const bulk = c => c === 'failed' ? `${signin ? '<a class="btn" href="https://www.facebook.com/" target="_blank" rel="noopener">1. Sign in to Facebook ↗</a>' : ''}<button class="btn primary" data-discovery="groupRetryFailed" ${R.running ? 'disabled' : ''}>${signin ? '2. ' : ''}Retry ${n('failed')} not added</button>`
+    const bulk = c => R.joining ? '' : c === 'failed' ? `${signin ? '<a class="btn" href="https://www.facebook.com/" target="_blank" rel="noopener">1. Sign in to Facebook ↗</a>' : ''}<button class="btn primary" data-discovery="groupRetryFailed" ${R.running ? 'disabled' : ''}>${signin ? '2. ' : ''}Retry ${n('failed')} not added</button>`
       : c === 'needJoin' ? `<button class="btn primary" data-discovery="groupJoinPasted" ${R.running ? 'disabled' : ''}>Send join requests to these ${n('needJoin')}</button>` : '';
     const pct = R.total ? Math.round(R.done / R.total * 100) : 0;
     return `<div class="gr-report">
@@ -132,6 +132,126 @@
           ${!R.running && bulk(c) ? `<div class="row gr-fix">${bulk(c)}</div>` : ''}
           <div class="gr-rows">${rows.map(r => `<div class="gr-row"><a href="${e(r.url)}" target="_blank" rel="noopener">${e(r.name)}</a><span>${e(r.reason)}</span>${R.running || c === 'joined' || c === 'waiting' ? '' : fixBtn(r)}</div>`).join('')}</div></details>`;
       }).join('')}</div>`;
+  }
+
+  // ---- Discover & join wizard: 1 ask how to search → 2 pick groups → 3 join only the ones picked ----
+  const wizCapable = () => D.browserReady && (() => {const [a, b, c] = D.browserVersion.split('.').map(Number); return a > 0 || b > 4 || b === 4 && c >= 3;})();
+  function wizAreaLabel() {const l = D.groupLocation || {city: D.city, locality: D.locality}; return [l.locality, l.city].filter(Boolean).join(', ');}
+  function wizDefaults() {
+    const loc = (D.groupLocation?.locality || D.locality || '').split(',')[0].trim(), city = (D.groupLocation?.city || D.city || 'Hyderabad').trim();
+    return [loc && `${loc} flats for rent`, loc && `${loc} flat and flatmates`, loc && `${loc} rooms for rent`, `${city} flats for rent no brokers`, `${city} flat and flatmates`, `${city} to let`].filter(Boolean).join('\n');
+  }
+  function wizOpen() {
+    D.wiz = {step: 'ask', keywords: D.wiz?.keywords || wizDefaults(), refs: D.wiz?.refs || '', found: [], sel: new Set(), hideJoined: true, note: '', error: ''}; redraw();
+  }
+  const wizKeywords = () => [...new Set(String(D.wiz.keywords || '').split(/\n|,|;/).map(k => k.replace(/\s+/g, ' ').trim()).filter(k => k.length >= 3))];
+  const wizRefLinks = () => [...new Set([...String(D.wiz.refs || '').matchAll(/facebook\.com\/groups\/([\w.-]+)/gi)].map(m => m[1]).filter(id => !/^(feed|discover|joins|search|create)$/i.test(id)))].slice(0, 5).map(id => ({url: 'https://www.facebook.com/groups/' + id + '/', name: 'Reference group'}));
+  async function wizLocation() {
+    const areaSet = String(D.city || '').trim().length > 1 && String(D.locality || '').trim().length > 1;
+    if (!areaSet && !D.groupLocation) throw new Error('Choose the area first (State, City, Locality at the top of this page).');
+    const {location} = await call({action: 'resolve', location: areaSet ? currentLocation() : D.groupLocation});
+    D.city = location.city; D.locality = location.locality; await loadFacebookGroups(location); return location;
+  }
+  async function wizFind() {
+    const W = D.wiz; W.error = '';
+    if (!wizCapable()) {W.error = 'Your Chrome extension is an older version. Open chrome://extensions, click the reload ↻ icon on "TrustKeyper Rental Desk browser agent", then refresh this page.'; redraw(); return;}
+    let keywords = wizKeywords(); const refs = wizRefLinks();
+    if (!keywords.length && !refs.length) {W.error = 'Add at least one keyword or one reference group link.'; redraw(); return;}
+    if (D.busy || D.browserBusy) {W.error = 'Another task is running on this page. Wait for it to finish, then try again.'; redraw(); return;}
+    W.step = 'finding'; W.found = []; W.note = 'Starting…'; D.busy = 'Finding Facebook groups…'; redraw();
+    const add = gs => {for (const g of gs || []) if (!W.found.some(f => f.url === g.url)) W.found.push(g);};
+    try {
+      const location = await wizLocation(); W.location = location;
+      if (refs.length) {
+        W.note = 'Reading your reference groups…'; redraw();
+        for (let i = 0; i < refs.length; i += 3) {
+          try {
+            const r = (await agentRequest('inspectGroups', location, 120000, {groups: refs.slice(i, i + 3)})).result || {};
+            add(r.groups); if (r.batchId) await agentRequest('ackDiscovery', location, 15000, {batchId: r.batchId}).catch(() => {});
+            // Search for groups named like the references.
+            for (const g of r.groups || []) {const n = String(g.name || '').replace(/[^\p{L}\p{N}&\- ]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60); if (n.length > 3 && !/^reference group$/i.test(n)) keywords.push(n);}
+          } catch (err) {W.note = 'Some reference groups could not be read: ' + err.message;}
+        }
+        keywords = [...new Set(keywords)].slice(0, 10);
+      }
+      let result, batches = 0;
+      do {
+        W.note = `Searching Facebook with ${keywords.length} search${keywords.length > 1 ? 'es' : ''}… ${W.found.length} groups found so far.`; redraw();
+        ({result} = await agentRequest('discoverGroups', location, 90000, {keywords}));
+        add(result.groups);
+        if (result.batchId) await agentRequest('ackDiscovery', location, 15000, {batchId: result.batchId}).catch(() => {});
+        if (result.blocked) {W.note = 'Facebook stopped the search: ' + (result.message || 'check Facebook in Chrome') + '. Showing what was found.'; break;}
+      } while (result.done === false && ++batches < 24 && D.wiz && !W.cancel);
+      if (W.found.length) {try {D.facebookGroups = (await call({action: 'observeFacebookGroups', location, groups: W.found})).groups;} catch (err) {}}
+      // Merge what the collector already knows (membership, privacy).
+      W.found = W.found.map(g => ({...g, ...(D.facebookGroups.find(x => x.url === g.url) || {}), name: g.name || D.facebookGroups.find(x => x.url === g.url)?.name}));
+      W.sel = new Set(W.found.filter(g => g.membership !== 'member' && g.membership !== 'pending').map(g => g.url));
+      W.step = 'pick'; if (!/stopped/.test(W.note)) W.note = '';
+      if (!W.found.length) W.error = 'No groups found with these searches. Try other keywords (e.g. society names, nearby localities) or add a reference group.';
+    } catch (err) {W.step = 'ask'; W.error = err.message;}
+    finally {D.busy = ''; redraw();}
+  }
+  async function wizJoin(urls) {
+    const W = D.wiz; if (!W || !urls.length) return;
+    if (D.busy || D.browserBusy) {W.error = 'Another task is running on this page. Wait for it to finish, then try again.'; redraw(); return;}
+    const groups = urls.map(u => W.found.find(g => g.url === u) || {url: u, name: u}).map(g => ({url: g.url, name: g.name || 'Selected group'}));
+    const rows = groups.map(g => ({url: g.url, name: g.name, cat: 'waiting', reason: 'Waiting'}));
+    D.groupReport = {total: rows.length, done: 0, rows, running: true, at: Date.now(), joining: true};
+    W.step = 'joining'; W.error = ''; D.busy = 'Sending join requests…'; redraw();
+    const put = (url, patch) => {const r = rows.find(x => x.url === url); if (r) Object.assign(r, patch);};
+    let halt = '';
+    try {
+      const location = W.location || await wizLocation(); W.location = location;
+      for (let i = 0; i < groups.length; i += 3) {
+        if (W.stop) {halt = 'Not sent: you paused'; break;}
+        const batch = groups.slice(i, i + 3);
+        try {
+          const r = (await agentRequest('joinGroups', location, 150000, {groups: batch, confirmJoin: true})).result || {};
+          const seen = new Set();
+          for (const g of r.groups || []) {seen.add(g.url); const o = groupOutcome(g); put(g.url, {...o, reason: o.cat === 'pending' ? 'Request sent. Waiting for the group admin' : o.cat === 'joined' ? 'Joined. Posts will be collected' : o.cat === 'needJoin' ? 'Facebook did not accept the request. Open the group and click Join' : o.reason, fix: o.cat === 'needJoin' ? 'join' : o.fix});}
+          for (const g of batch) if (!seen.has(g.url)) put(g.url, {cat: 'failed', reason: 'Not reached: Facebook stopped earlier in this batch', fix: 'retry'});
+          if (r.groups?.length) {try {D.facebookGroups = (await call({action: 'observeFacebookGroups', location, groups: r.groups})).groups;} catch (err) {}}
+          if (r.requiresAction) {halt = 'Not sent yet: answer the questions in the Facebook tab that just opened, then click Continue'; break;}
+          if ((r.groups || []).some(g => ['login_required', 'access_blocked'].includes(g.status) || ['login_required', 'access_blocked'].includes(g.membership))) {halt = 'Not sent: Facebook is signed out or showed a security check'; break;}
+        } catch (err) {for (const g of batch) put(g.url, {cat: 'failed', reason: /timed? ?out|did not respond/i.test(err.message) ? 'Facebook took too long to respond' : err.message, fix: 'retry'});}
+        D.groupReport.done = Math.min(i + 3, groups.length); redraw();
+      }
+      if (halt) for (const r of rows) if (r.cat === 'waiting') Object.assign(r, {cat: 'failed', reason: halt, fix: /signed out/.test(halt) ? 'signin' : 'retry'});
+      const ok = rows.filter(r => ['joined', 'pending', 'questions'].includes(r.cat)).map(r => r.url);
+      if (ok.length) {
+        const want = new Set([...D.facebookGroups.filter(g => g.selected).map(g => g.url), ...ok]);
+        try {D.facebookGroups = (await call({action: 'selectFacebookGroups', location, urls: [...want].filter(u => D.facebookGroups.some(g => g.url === u))})).groups;} catch (err) {}
+      }
+    } catch (err) {W.error = err.message; for (const r of rows) if (r.cat === 'waiting') Object.assign(r, {cat: 'failed', reason: err.message, fix: 'retry'});}
+    finally {D.groupReport.running = false; D.groupReport.done = rows.length; W.step = 'done'; W.stop = false; D.busy = ''; redraw();}
+  }
+  function wizardHtml() {
+    const W = D.wiz; if (!W) return '';
+    const head = n => `<div class="wz-steps">${['How to search', 'Pick groups', 'Join'].map((t, i) => `<span class="${i + 1 === n ? 'on' : i + 1 < n ? 'done' : ''}"><b>${i + 1}</b> ${t}</span>`).join('')}</div>`;
+    const err = W.error ? `<p class="gr-alert">${e(W.error)}</p>` : '';
+    let body = '';
+    if (W.step === 'ask') {
+      const kw = wizKeywords().length, rf = wizRefLinks().length;
+      body = `${head(1)}<h2>How should we search for groups?</h2><p class="place">Area: <b>${e(wizAreaLabel() || 'not chosen yet')}</b>. Nothing is joined until you pick groups on the next step.</p>
+        <label class="field"><span class="lab">Search keywords (one per line)</span><textarea rows="6" data-wiz="keywords" placeholder="gachibowli flats for rent&#10;flat and flatmates hyderabad&#10;my home bhooja to let">${e(W.keywords)}</textarea><small class="place">${kw} search${kw === 1 ? '' : 'es'}. Up to 10. Society names and nearby localities work well.</small></label>
+        <label class="field"><span class="lab">Reference groups (optional, 2–3 links of groups you like)</span><textarea rows="3" data-wiz="refs" placeholder="https://www.facebook.com/groups/…">${e(W.refs)}</textarea><small class="place">${rf ? rf + ' reference group' + (rf > 1 ? 's' : '') + '. We search for groups named like these and include them.' : 'We will look for groups with similar names.'}</small></label>
+        ${err}<div class="row wz-actions"><button class="btn" data-discovery="wizClose">Cancel</button><span class="grow"></span><button class="btn" data-discovery="wizReset">Reset keywords</button><button class="btn primary" data-discovery="wizFind">Find groups</button></div>`;
+    } else if (W.step === 'finding') {
+      body = `${head(1)}<h2>Finding groups…</h2><div class="gr-bar wz-indet"><i></i></div><p class="place">${e(W.note)}</p><p class="place">This can take a few minutes. Keep this tab and Chrome open.</p>`;
+    } else if (W.step === 'pick') {
+      const list = W.found.filter(g => !W.hideJoined || !['member', 'pending'].includes(g.membership));
+      const hidden = W.found.length - list.length, nSel = [...W.sel].filter(u => list.some(g => g.url === u)).length, allOn = list.length && list.every(g => W.sel.has(g.url));
+      const tag = g => g.membership === 'member' ? '<span class="tag ok">Joined</span>' : g.membership === 'pending' ? '<span class="tag">Request pending</span>' : '<span class="tag warn">Not joined</span>';
+      body = `${head(2)}<h2>${W.found.length} groups found. Which ones should we join?</h2>${W.note ? `<p class="place">${e(W.note)}</p>` : ''}
+        <div class="row wz-tools"><label><input type="checkbox" data-discovery="wizAll" ${allOn ? 'checked' : ''}> <b>Select all ${list.length}</b></label><span class="place">${nSel} selected</span><span class="grow"></span>${hidden ? `<label><input type="checkbox" data-discovery="wizHide" ${W.hideJoined ? 'checked' : ''}> Hide ${hidden} already joined or pending</label>` : ''}</div>
+        <div class="wz-list">${list.map(g => `<label class="wz-row"><input type="checkbox" data-wiz-pick="${e(g.url)}" ${W.sel.has(g.url) ? 'checked' : ''}><span class="wz-name"><b>${e(g.name || g.url)}</b><small>${e(g.visibility || '')}${g.visibility ? ' group' : ''}${g.memberCount ? ' · ' + e(g.memberCount) : ''}</small></span>${tag(g)}<a href="${e(g.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Open ↗</a></label>`).join('') || '<p class="place">Nothing to show.</p>'}</div>
+        ${err}<div class="row wz-actions"><button class="btn" data-discovery="wizBack">← Change search</button><span class="grow"></span><button class="btn" data-discovery="wizClose">Close</button><button class="btn primary" data-discovery="wizJoin" ${nSel ? '' : 'disabled'}>Join ${nSel} selected group${nSel === 1 ? '' : 's'}</button></div>`;
+    } else {
+      const R = D.groupReport, failed = R ? R.rows.filter(r => r.cat === 'failed').length : 0;
+      body = `${head(3)}<h2>${W.step === 'joining' ? 'Sending join requests…' : 'Join requests finished'}</h2>${groupReportHtml().replace('pasted groups added', 'groups requested').replace(/Checking (\d+) of (\d+) pasted groups…/, 'Requesting $1 of $2 groups…')}
+        ${err}<div class="row wz-actions">${W.step === 'joining' ? '<button class="btn" data-discovery="wizStop">Pause after this batch</button>' : `<button class="btn" data-discovery="wizBackPick">← Back to the list</button><span class="grow"></span>${failed ? `<button class="btn" data-discovery="wizRetry">Continue / retry ${failed}</button>` : ''}<button class="btn primary" data-discovery="wizClose">Done</button>`}</div>`;
+    }
+    return `<div class="wz-overlay" data-discovery="wizBackdrop"><div class="wz-card" role="dialog" aria-modal="true">${body}</div></div>`;
   }
   async function manageFacebookGroups(action) {
     if (D.browserBusy) {D.error = 'Finish the Facebook search before managing group membership.'; redraw(); return;}
@@ -724,7 +844,7 @@
         <p class="place">Collection covers the public pages fetched, connected feeds and imported exports. Unknown listing dates remain unknown. Image URLs are stored as references; source availability may change.</p>
         ${results.length ? `<div class="discovery-records">${results.map(recordCard).join('')}</div>` : '<div class="empty"><h3>No records to show</h3><p>Connect an authorized source or import its export for this area.</p></div>'}
         ${D.nextCursor ? `<button class="btn" data-discovery="more" ${disabled}>Load next 50 records</button>` : ''}
-      </section>${jobsHtml()}` : ''}`;
+      </section>${jobsHtml()}` : ''}${wizardHtml()}`;
   }
 
   function onRender() {
@@ -738,6 +858,7 @@
   }
 
   document.addEventListener('change', event => {
+    if (event.target.dataset.wizPick !== undefined && D.wiz) {const u = event.target.dataset.wizPick; event.target.checked ? D.wiz.sel.add(u) : D.wiz.sel.delete(u); const st = D.wiz.scroll = document.querySelector('.wz-list')?.scrollTop; redraw(); const l = document.querySelector('.wz-list'); if (l) l.scrollTop = st || 0; return;}
     if (event.target.dataset.facebookGroup === undefined) return;
     const group = D.facebookGroups[Number(event.target.dataset.facebookGroup)];
     if (group && !D.busy && !D.browserBusy) {group.selected = event.target.checked; D.groupDirty = true; redraw();}
@@ -747,6 +868,7 @@
     if (event.target.id === 'discovery-search') { event.preventDefault(); search(); }
   });
   document.addEventListener('input', event => {
+    if (event.target.dataset.wiz && D.wiz) {D.wiz[event.target.dataset.wiz] = event.target.value; const sm = event.target.parentElement.querySelector('small'); if (sm) {if (event.target.dataset.wiz === 'keywords') {const n = wizKeywords().length; sm.textContent = n + ' search' + (n === 1 ? '' : 'es') + '. Up to 10. Society names and nearby localities work well.';} else {const n = wizRefLinks().length; sm.textContent = n ? n + ' reference group' + (n > 1 ? 's' : '') + '. We search for groups named like these and include them.' : 'We will look for groups with similar names.';}} return;}
     if (event.target.dataset.reviewField) {
       const draft = D.reviewDrafts[event.target.dataset.reviewId];
       if (draft) draft[event.target.dataset.reviewField] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
@@ -796,7 +918,7 @@
   });
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-discovery]');
-    if (!button || D.busy && !['agentStop', 'groupStop', 'areasStop', 'groupAdd'].includes(button.dataset.discovery)) return;
+    if (!button || D.busy && !['agentStop', 'groupStop', 'areasStop', 'groupAdd', 'wizStop', 'wizBackdrop', 'wizClose'].includes(button.dataset.discovery)) return;
     switch (button.dataset.discovery) {
     case 'retry': D.error = ''; loadCatalog(); break;
     case 'agentCheck': agentRequest('ping', undefined, 2000).then(response => {D.browserReady = true; D.browserVersion = response.version || D.browserVersion; D.browserNotice = 'Browser agent connected. Facebook will be included in your next area search.'; redraw();}).catch(error => {D.browserReady = false; D.browserNotice = error.message; redraw();}); break;
@@ -804,7 +926,19 @@
     case 'groupStop': D.groupStop = true; D.groupNotice += ' Pausing after this group batch…'; redraw(); break;
     case 'groupContinue': task('Continuing saved scan…', async () => {if (!D.location) return; await loadFacebookGroups(D.location); const groups = await saveFacebookGroupSelection(D.location); void collectInBrowser(D.location, groups, {backfill: true});}); break;
     case 'groupDiscover': manageFacebookGroups('discoverGroups'); break;
-    case 'groupDiscoverJoin': manageFacebookGroups('discoverAndJoin'); break;
+    case 'groupDiscoverJoin': wizOpen(); break;
+    case 'wizBackdrop': if (event.target === button && D.wiz && !['finding', 'joining'].includes(D.wiz.step)) {D.wiz = null; redraw();} break;
+    case 'wizClose': D.wiz = null; redraw(); break;
+    case 'wizReset': D.wiz.keywords = wizDefaults(); redraw(); break;
+    case 'wizFind': wizFind(); break;
+    case 'wizBack': D.wiz.step = 'ask'; D.wiz.error = ''; redraw(); break;
+    case 'wizBackPick': D.wiz.step = 'pick'; D.wiz.error = ''; D.wiz.found = D.wiz.found.map(g => ({...g, ...(D.facebookGroups.find(x => x.url === g.url) || {})})); redraw(); break;
+    case 'wizHide': D.wiz.hideJoined = !D.wiz.hideJoined; redraw(); break;
+    case 'wizAll': {const list = D.wiz.found.filter(g => !D.wiz.hideJoined || !['member', 'pending'].includes(g.membership)); const on = !list.every(g => D.wiz.sel.has(g.url)); for (const g of list) on ? D.wiz.sel.add(g.url) : D.wiz.sel.delete(g.url); redraw(); break;}
+    case 'wizJoin': wizJoin([...D.wiz.sel].filter(u => D.wiz.found.some(g => g.url === u && (!D.wiz.hideJoined || !['member', 'pending'].includes(g.membership))))); break;
+    case 'wizStop': D.wiz.stop = true; break;
+    case 'wizRetryOne': if (D.wiz) wizJoin([button.dataset.url]); break;
+    case 'wizRetry': wizJoin((D.groupReport?.rows || []).filter(r => r.cat === 'failed').map(r => r.url)); break;
     case 'groupAdd': {
       const ta = document.querySelector('[data-discovery-field="groupUrlDraft"]'); if (ta) D.groupUrlDraft = ta.value;
       if (!/facebook\.com\/groups\//i.test(D.groupUrlDraft || '')) {D.error = 'Paste one or more Facebook group links (facebook.com/groups/…).'; redraw(); break;}

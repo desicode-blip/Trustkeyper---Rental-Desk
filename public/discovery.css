@@ -40,3 +40,18 @@
 .gr-alert{background:#fdecec;color:#a11d1d;border:1px solid #f5c2c2;border-radius:10px;padding:10px 12px;font-weight:600}
 
 .gr-selall{gap:12px;align-items:center;margin:6px 0 10px}.gr-selall label{display:flex;gap:8px;align-items:center;cursor:pointer}
+
+.wz-overlay{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px}
+.wz-card{background:#fff;border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,.25);width:min(760px,100%);max-height:calc(100vh - 40px);overflow:auto;padding:22px 24px;display:flex;flex-direction:column;gap:12px}
+.wz-card h2{margin:0;font-size:20px}.wz-card .field{display:flex;flex-direction:column;gap:6px}.wz-card textarea{width:100%;box-sizing:border-box;font:inherit;padding:10px;border:1px solid #cfd8e6;border-radius:10px}
+.wz-steps{display:flex;gap:8px;flex-wrap:wrap}.wz-steps span{font-size:13px;color:#667;padding:4px 10px;border-radius:999px;background:#f1f4f9}
+.wz-steps span b{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#cfd8e6;color:#fff;font-size:11px;margin-right:4px}
+.wz-steps span.on{background:#e6f0ff;color:#1d4ed8;font-weight:600}.wz-steps span.on b{background:#2563eb}.wz-steps span.done b{background:#22a05a}
+.wz-actions{gap:8px;align-items:center;border-top:1px solid #eef1f6;padding-top:12px;margin-top:4px}
+.wz-tools{gap:14px;align-items:center;flex-wrap:wrap}.wz-tools label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.wz-list{max-height:46vh;overflow:auto;border:1px solid #e3e8f0;border-radius:12px}
+.wz-row{display:grid;grid-template-columns:auto 1fr auto auto;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid #f1f3f7;cursor:pointer}
+.wz-row:hover{background:#f8fbff}.wz-name{display:flex;flex-direction:column;gap:2px}.wz-name small{color:#667}
+.wz-row .tag.ok{background:#e7f7ee;color:#11603a}.wz-row .tag.warn{background:#fff6e5;color:#8a5300}
+.wz-indet{position:relative}.wz-indet i{width:35%!important;animation:wzslide 1.3s infinite ease-in-out}
+@keyframes wzslide{0%{margin-left:-35%}100%{margin-left:100%}}

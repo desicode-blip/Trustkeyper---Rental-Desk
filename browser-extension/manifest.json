@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Rental Desk Browser Collector",
+  "version": "0.4.3",
+  "description": "Discover rental groups, request selected group memberships and collect visible rental posts after access is confirmed.",
+  "permissions": [
+    "scripting",
+    "tabs",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.facebook.com/*",
+    "https://rentaldesk.trustkeyper.com/*",
+    "https://trustkeyper-rental-desk.web.app/*",
+    "https://trustkeyper-rental-staging.web.app/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://rentaldesk.trustkeyper.com/*",
+        "https://trustkeyper-rental-desk.web.app/*",
+        "https://trustkeyper-rental-staging.web.app/*"
+      ],
+      "js": [
+        "config.js",
+        "bridge.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
