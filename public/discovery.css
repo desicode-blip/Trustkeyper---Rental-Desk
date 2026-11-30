@@ -83,3 +83,7 @@
 .sch-logrow.ok{background:#e7f7ee;color:#11603a}.sch-logrow.bad{background:#fdecec;color:#a11d1d}
 
 .btn.sch-del.armed{background:#dc2626;color:#fff;border-color:#dc2626}
+
+.area-sch .sch{border-top:1px solid #e3e8f0;margin-top:16px;padding-top:14px}
+.area-sch .sch h3{margin:0;font-size:16px;display:flex;align-items:center;gap:6px}.area-sch .sch h3 svg{width:18px;height:18px}
+.area-btns{gap:8px;flex-wrap:wrap}.area-btns .btn{display:inline-flex;align-items:center;gap:6px}.area-btns .btn svg{width:16px;height:16px}
