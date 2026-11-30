@@ -1,0 +1,36 @@
+# Changelog
+
+Baseline: Ajay's handoff build of the *Rental Desk Browser Collector* (`TrustKeyper-Collector-Handoff-2026-11-28`), which only allowed the collector's staging site (`trustkeyper-rental-staging.web.app`).
+
+## 0.4.4 — 30 Nov 2026
+
+**bridge.js**
+- Fixes *"Uncaught Error: Extension context invalidated"* (`bridge.js:8`). It happened when the extension was reloaded while a desk tab was open: the old content script kept running but had lost its link to the extension. The bridge now checks `chrome.runtime?.id` and wraps `sendMessage` in `try/catch`; instead of throwing it answers the page with `EXTENSION_RELOADED: …`. The desk shows "The Chrome extension was updated — Refresh".
+- Accepts the new `reloadAgent` action and passes `keywords` through.
+
+**background.js**
+- New `reloadAgent` action: replies, then calls `chrome.runtime.reload()`. Lets the desk install an updated copy from disk without opening `chrome://extensions`.
+
+**manifest.json / config.js** — version 0.4.4.
+
+## 0.4.3 — 30 Nov 2026
+
+**Keyword group discovery** (used by the desk's *Find and join groups* wizard).
+- `bridge.js` forwards `keywords` (array of strings).
+- `plan.js`: `create(area, keywords)` — when keywords are given, one Facebook group search route is built per keyword (max 10, 3–80 chars each) instead of the two fixed area searches. `matches(name, area, keywords)` — with keywords, any group whose name looks like housing (rent, flat, flatmate, room, PG, BHK, apartment, to-let, owner, broker, property…) is kept; the admin reviews the list before joining.
+- `background.js` `discoverAllGroups`: passes keywords to the plan, stores them on the saved discovery state, and discards a saved state whose keywords differ (so a new search never resumes an old one).
+- `ping` reports the `group_keywords` feature.
+
+## 0.4.2 — 29 Nov 2026
+
+- `config.js` `deskOrigins` and `manifest.json` `host_permissions` / `content_scripts.matches` now include the production desk: `https://rentaldesk.trustkeyper.com/*` and `https://trustkeyper-rental-desk.web.app/*` (staging collector origin kept).
+- Version 0.4.2.
+
+## Unchanged from the handoff
+
+`extract.js`, `groups.js`, `queue.js`, the collection queue (`collect` / `continue` / `ack` / `pause` / `cancel`), saved-scan segments (9 min / 1,000 posts), membership reading and the 3-groups-per-batch limit for `inspectGroups` / `joinGroups`.
+
+## Known issues (not fixed in the extension yet)
+
+- `joinGroups` sometimes reports `access_blocked` although Facebook accepted the click (the membership header changes after the read). On 30 Nov the joins were done by clicking *Join group* in the same Chrome instead. Fix candidate: re-read membership after a longer wait before classifying.
+- `inspectGroups` returns `unavailable` when Facebook is slow to render (≈5 of 110 groups on 30 Nov). Retrying later usually works.
