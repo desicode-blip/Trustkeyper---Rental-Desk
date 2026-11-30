@@ -91,6 +91,48 @@
     }
     return D.facebookGroups.filter(g => g.selected).map(g => ({url: g.url, name: g.name}));
   }
+  function groupOutcome(g) {
+    const st = g.status || '', mb = g.membership || '';
+    if (mb === 'member') return {cat: 'joined', reason: 'Joined. Posts will be collected', fix: ''};
+    if (mb === 'pending') return {cat: 'pending', reason: 'Join request sent. Waiting for the group admin', fix: 'open'};
+    if (st === 'questions_required' || mb === 'questions_required') return {cat: 'questions', reason: 'Group asks membership questions or rules', fix: 'open'};
+    if (mb === 'not_joined') return {cat: 'needJoin', reason: g.visibility === 'Private' || /private/i.test(g.visibility || '') ? 'Private group. Join it to read posts' : 'Not joined yet. Join it to collect reliably', fix: 'join'};
+    if (st === 'login_required' || mb === 'login_required') return {cat: 'failed', reason: 'Facebook is signed out in this Chrome', fix: 'signin'};
+    if (st === 'access_blocked' || mb === 'access_blocked') return {cat: 'failed', reason: 'Facebook showed a security check or blocked the page', fix: 'signin'};
+    if (st === 'private_group') return {cat: 'needJoin', reason: 'Private group. Join it to read posts', fix: 'join'};
+    if (st === 'unavailable') return {cat: 'failed', reason: g.message || 'Facebook did not load the group in time', fix: 'retry'};
+    return {cat: 'failed', reason: g.message || 'Could not confirm the group (it may be deleted, renamed or the link is wrong)', fix: 'open'};
+  }
+  function groupReportHtml() {
+    const R = D.groupReport; if (!R) return '';
+    const by = c => R.rows.filter(r => r.cat === c), n = c => by(c).length;
+    const okN = n('joined') + n('needJoin') + n('pending') + n('questions');
+    const cats = [
+      ['failed', 'Not added', 'bad', true],
+      ['needJoin', 'Added, you need to join', 'warn', true],
+      ['questions', 'Added, answer group questions', 'warn', false],
+      ['pending', 'Added, waiting for admin approval', 'info', false],
+      ['joined', 'Added and joined', 'good', false],
+      ['waiting', 'Still to check', 'info', false]];
+    const signin = by('failed').some(r => r.fix === 'signin');
+    const fixBtn = r => r.fix === 'retry' ? `<button class="btn link" data-discovery="groupRetryOne" data-url="${e(r.url)}">Retry</button>`
+      : r.fix === 'signin' ? `<a class="btn link" href="https://www.facebook.com/" target="_blank" rel="noopener">Sign in ↗</a>`
+      : `<a class="btn link" href="${e(r.url)}" target="_blank" rel="noopener">${r.fix === 'join' ? 'Open and join ↗' : 'Open group ↗'}</a>`;
+    const bulk = c => c === 'failed' ? `${signin ? '<a class="btn" href="https://www.facebook.com/" target="_blank" rel="noopener">1. Sign in to Facebook ↗</a>' : ''}<button class="btn primary" data-discovery="groupRetryFailed" ${R.running ? 'disabled' : ''}>${signin ? '2. ' : ''}Retry ${n('failed')} not added</button>`
+      : c === 'needJoin' ? `<button class="btn primary" data-discovery="groupJoinPasted" ${R.running ? 'disabled' : ''}>Send join requests to these ${n('needJoin')}</button>` : '';
+    const pct = R.total ? Math.round(R.done / R.total * 100) : 0;
+    return `<div class="gr-report">
+      <div class="row"><b>${R.running ? `Checking ${R.done} of ${R.total} pasted groups…` : `${okN} of ${R.total} pasted groups added`}</b><span class="grow"></span>${!R.running ? '<button class="btn link" data-discovery="groupReportClose">Hide report</button>' : ''}</div>
+      ${R.running ? `<div class="gr-bar"><i style="width:${pct}%"></i></div>` : ''}
+      <div class="gr-chips">${cats.filter(([c]) => n(c)).map(([c, label, tone]) => `<span class="gr-chip ${tone}"><b>${n(c)}</b> ${label}</span>`).join('')}</div>
+      ${cats.filter(([c]) => n(c)).map(([c, label, tone, open]) => {
+        const rows = by(c), reasons = {};
+        for (const r of rows) reasons[r.reason] = (reasons[r.reason] || 0) + 1;
+        return `<details class="gr-group ${tone}" ${open && !R.running ? 'open' : ''}><summary><b>${rows.length}</b> ${label}${c === 'failed' ? ' · ' + Object.entries(reasons).map(([k, v]) => `${e(k)} (${v})`).join(' · ') : ''}</summary>
+          ${!R.running && bulk(c) ? `<div class="row gr-fix">${bulk(c)}</div>` : ''}
+          <div class="gr-rows">${rows.map(r => `<div class="gr-row"><a href="${e(r.url)}" target="_blank" rel="noopener">${e(r.name)}</a><span>${e(r.reason)}</span>${R.running || c === 'joined' || c === 'waiting' ? '' : fixBtn(r)}</div>`).join('')}</div></details>`;
+      }).join('')}</div>`;
+  }
   async function manageFacebookGroups(action) {
     if (D.browserBusy) {D.error = 'Finish the Facebook search before managing group membership.'; redraw(); return;}
     if (!groupCapable()) {D.error = 'Reload the browser companion and refresh this page. Group joining needs version 0.3.0 or later.'; redraw(); return;}
@@ -98,7 +140,9 @@
     if (['joinGroups', 'discoverAndJoin'].includes(action) && !headerCapable()) {D.error = 'Reload the browser companion to version 0.4.1 and refresh staging for the corrected Facebook group header reader.'; redraw(); return;}
     D.groupManaging = true; D.groupStop = false;
     await task(action === 'discoverGroups' ? 'Finding Facebook groups…' : action === 'joinGroups' ? 'Requesting selected group memberships…' : 'Checking selected group memberships…', async () => {
-      const {location} = await call({action: 'resolve', location: currentLocation()}); D.city = location.city; D.locality = location.locality;
+      const areaSet = String(D.city || '').trim().length > 1 && String(D.locality || '').trim().length > 1;
+      if (action === 'addGroup' && !areaSet && !D.groupLocation) throw new Error('Choose the area first (State, City, Locality at the top of this page), then click Add all groups again.');
+      const {location} = await call({action: 'resolve', location: action === 'addGroup' && !areaSet ? D.groupLocation : currentLocation()}); D.city = location.city; D.locality = location.locality;
       await loadFacebookGroups(location);
       if (action === 'discoverGroups' || action === 'addGroup' || action === 'discoverAndJoin') {
         let specific;
@@ -111,19 +155,39 @@
         let result, matching = new Set(), discoveryBatches = 0;
         do {
           if (specific) {
-            const all = specific, got = [];
-            for (let i = 0; i < all.length && !D.groupStop; i += 10) {
-              D.groupNotice = `Adding groups ${i + 1}–${Math.min(i + 10, all.length)} of ${all.length}…`; redraw();
+            // Facebook allows the companion to read at most 3 groups per batch.
+            const all = specific, rows = all.map(g => ({url: g.url, name: g.url.replace(/^https:\/\/www\.facebook\.com\/groups\//, '').replace(/\/$/, ''), cat: 'waiting', reason: 'Waiting to be checked'}));
+            D.groupReport = {total: all.length, done: 0, rows, running: true, at: Date.now()}; redraw();
+            const put = (url, patch) => {const row = rows.find(r => r.url === url); if (row) Object.assign(row, patch);};
+            let halt = '';
+            for (let i = 0; i < all.length; i += 3) {
+              const batch = all.slice(i, i + 3);
+              if (D.groupStop) {halt = 'Paused by you before this group was checked'; break;}
+              D.groupNotice = `Checking groups ${i + 1}–${Math.min(i + 3, all.length)} of ${all.length}…`; redraw();
               try {
-                const r = (await agentRequest('inspectGroups', location, 180000, {groups: all.slice(i, i + 10)})).result;
-                if (r.groups?.length) {D.facebookGroups = (await call({action: 'observeFacebookGroups', location, groups: r.groups})).groups; got.push(...r.groups);}
-                if (r.batchId) await agentRequest('ackDiscovery', location, 15000, {batchId: r.batchId});
-              } catch (err) {D.groupNotice = `Some groups could not be read (${err.message}). Continuing…`; redraw();}
+                const r = (await agentRequest('inspectGroups', location, 120000, {groups: batch})).result || {};
+                const seen = new Set();
+                for (const g of r.groups || []) {seen.add(g.url); put(g.url, {...groupOutcome(g), name: g.name && g.name !== 'Selected group' ? g.name : rows.find(x => x.url === g.url)?.name});}
+                for (const g of batch) if (!seen.has(g.url)) put(g.url, {cat: 'failed', reason: 'Facebook stopped before reaching this group', fix: 'retry'});
+                if (r.groups?.length) {try {D.facebookGroups = (await call({action: 'observeFacebookGroups', location, groups: r.groups})).groups;} catch (err) {for (const g of r.groups) put(g.url, {cat: 'failed', reason: 'Read, but could not be saved: ' + err.message, fix: 'retry'});}}
+                if (r.batchId) await agentRequest('ackDiscovery', location, 15000, {batchId: r.batchId}).catch(() => {});
+                const stop = (r.groups || []).find(g => ['login_required', 'access_blocked'].includes(g.status) || ['login_required', 'access_blocked'].includes(g.membership));
+                if (stop) {halt = stop.status === 'access_blocked' || stop.membership === 'access_blocked' ? 'Not checked: Facebook showed a security check' : 'Not checked: Facebook is signed out'; break;}
+                if (r.requiresAction) {halt = 'Not checked: finish the membership questions in the open Facebook tab first'; break;}
+              } catch (err) {
+                const m = String(err.message || err);
+                const reason = /at most three/i.test(m) ? 'Batch too large for the companion' : /finish the current|busy/i.test(m) ? 'Chrome companion was busy with another collection' : /timed out|timeout|did not respond/i.test(m) ? 'Facebook took too long to respond' : m;
+                for (const g of batch) put(g.url, {cat: 'failed', reason, fix: 'retry'});
+              }
+              D.groupReport.done = Math.min(i + 3, all.length); redraw();
             }
-            const want = new Set([...D.facebookGroups.filter(g => g.selected).map(g => g.url), ...all.map(g => g.url)]);
-            try {D.facebookGroups = (await call({action: 'selectFacebookGroups', location, urls: [...want].filter(u => D.facebookGroups.some(g => g.url === u))})).groups;} catch (err) {}
-            D.groupUrlDraft = '';
-            D.groupNotice = `${got.length} of ${all.length} pasted groups read and selected for collection. Groups you have not joined are marked; join them yourself in Facebook.`;
+            if (halt) for (const row of rows) if (row.cat === 'waiting') Object.assign(row, {cat: 'failed', reason: halt, fix: /signed out|security/.test(halt) ? 'signin' : 'retry'});
+            const ok = rows.filter(r => ['joined', 'needJoin', 'pending', 'questions'].includes(r.cat)).map(r => r.url);
+            const want = new Set([...D.facebookGroups.filter(g => g.selected).map(g => g.url), ...ok]);
+            try {if (ok.length) D.facebookGroups = (await call({action: 'selectFacebookGroups', location, urls: [...want].filter(u => D.facebookGroups.some(g => g.url === u))})).groups;}
+            catch (err) {for (const r of rows) if (ok.includes(r.url)) Object.assign(r, {cat: 'failed', reason: 'Read, but selection could not be saved: ' + err.message, fix: 'retry'});}
+            D.groupReport.running = false; D.groupReport.done = all.length; D.groupUrlDraft = '';
+            D.groupNotice = '';
             return;
           }
           ({result} = await agentRequest('discoverGroups', location, 90000, {groups: specific}));
@@ -170,7 +234,9 @@
         }
       }
     });
-    D.groupManaging = false; redraw();
+    D.groupManaging = false;
+    if (action === 'addGroup' && D.error) {D.groupNotice = 'Could not start: ' + D.error; D.error = '';}
+    redraw();
   }
 
   async function loadWatches() {D.watches = (await call({action: 'dailyWatches'})).watches;}
@@ -599,11 +665,12 @@
     return `<section class="panel"><div class="row"><h2>Facebook group memberships</h2><span class="grow"></span>${D.groupManaging ? '<button class="btn" data-discovery="groupStop">Pause group requests</button>' : ''}<button class="btn" data-discovery="groupDiscover" ${disabled}>Find Facebook groups</button><button class="btn" data-discovery="groupDiscoverJoin" ${disabled}>Discover and join matching groups</button></div>
       <p class="place">Choose groups for the area above. Discover and join queues all matching groups returned by the visible area searches, processing membership requests in small batches using your current Facebook account and saves the area for daily collection. After approval, searches include selected joined groups you can access. Complete membership questions and group rules yourself in Facebook.</p>
       <div class="row"><label class="field grow"><span class="lab">Facebook group links: paste one or a whole list</span><textarea rows="5" data-discovery-field="groupUrlDraft" placeholder="Paste links straight from Google Sheets, Docs or Word. One per line, or mixed with other text.&#10;https://www.facebook.com/groups/…&#10;https://www.facebook.com/groups/…">${e(D.groupUrlDraft)}</textarea><small class="place">${(() => {const n = new Set([...String(D.groupUrlDraft || '').matchAll(/facebook\.com\/groups\/([\w.-]+)/gi)].map(m => m[1])).size; return n ? n + ' group link' + (n > 1 ? 's' : '') + ' found' : 'Links are picked out automatically; duplicates are ignored.';})()}</small></label><button class="btn primary" data-discovery="groupAdd" ${groupCapable() ? '' : 'disabled title="Connect the browser companion first"'}>${D.groupAddQueued ? 'Starting soon…' : 'Add all groups'}</button></div>
+      ${groupReportHtml()}
       ${!groupCapable() ? '<p role="status">Reload the browser companion and refresh this page to enable group membership controls (version 0.3.0).</p>' : ''}
       ${D.groupLocation ? `<p class="place">Groups for ${e(locationLabel(D.groupLocation))}${D.groupDirty ? ' · Selection not saved yet' : ''}</p>` : ''}
       ${D.facebookGroups.length ? `<div class="discovery-sources">${D.facebookGroups.map((group, index) => `<label class="discovery-source"><span><input type="checkbox" data-facebook-group="${index}" ${group.selected ? 'checked' : ''} ${disabled}> <b>${e(group.name)}</b></span><span class="tag">${e(membership(group.membership))}</span><small>${e(group.visibility)} group · <a href="${e(group.url)}" target="_blank" rel="noopener noreferrer">Open group</a></small>${group.message ? `<small>${e(group.message)}</small>` : ''}</label>`).join('')}</div>
       <div class="row"><button class="btn" data-discovery="groupSave" ${disabled}>Save selected groups</button><button class="btn primary" data-discovery="groupJoin" ${disabled}>Join selected groups and collect</button><button class="btn" data-discovery="groupInspect" ${disabled}>Check access and collect</button>${queueCapable() && D.location ? `<button class="btn" data-discovery="groupContinue" ${disabled}>Continue saved scan</button>` : ''}</div>` : '<p class="place">Find groups, then select the groups to join or collect from.</p>'}
-      ${D.groupNotice ? `<p role="status">${e(D.groupNotice)}</p>` : ''}</section>`;
+      ${D.groupNotice ? `<p role="status" class="${/^Could not start/.test(D.groupNotice) ? 'gr-alert' : ''}">${e(D.groupNotice)}</p>` : ''}</section>`;
   }
 
   function watchesHtml() {
@@ -743,9 +810,25 @@
       if (!/facebook\.com\/groups\//i.test(D.groupUrlDraft || '')) {D.error = 'Paste one or more Facebook group links (facebook.com/groups/…).'; redraw(); break;}
       if (D.groupAddQueued) break;
       // Another task (fetching, syncing) may be running: wait for it, then start, instead of ignoring the click.
-      D.groupAddQueued = true; D.groupNotice = 'Group links received. Starting as soon as the current task finishes…'; redraw();
+      D.groupAddQueued = true; D.groupNotice = (D.busy || D.browserBusy) ? `Group links received. Waiting for the running task to finish: ${D.busy || 'Facebook collection in Chrome'}.` : 'Starting…'; redraw();
       const go = () => { if (D.busy || D.browserBusy) return setTimeout(go, 1500); D.groupAddQueued = false; manageFacebookGroups('addGroup'); };
       go(); break;
+    }
+    case 'groupReportClose': D.groupReport = null; redraw(); break;
+    case 'groupRetryFailed': case 'groupRetryOne': {
+      const urls = button.dataset.discovery === 'groupRetryOne' ? [button.dataset.url] : (D.groupReport?.rows || []).filter(r => r.cat === 'failed').map(r => r.url);
+      if (!urls.length) break;
+      const keep = (D.groupReport?.rows || []).filter(r => !urls.includes(r.url));
+      D.groupUrlDraft = urls.join('\n');
+      const after = () => { if (D.groupReport && keep.length) { D.groupReport.rows = [...keep, ...D.groupReport.rows]; D.groupReport.total = D.groupReport.rows.length; D.groupReport.done = D.groupReport.total; redraw(); } };
+      const go = () => { if (D.busy || D.browserBusy) return setTimeout(go, 1500); manageFacebookGroups('addGroup').then(after); };
+      go(); break;
+    }
+    case 'groupJoinPasted': {
+      const urls = new Set((D.groupReport?.rows || []).filter(r => r.cat === 'needJoin').map(r => r.url));
+      if (!urls.size) break;
+      D.facebookGroups = D.facebookGroups.map(g => ({...g, selected: urls.has(g.url) || (g.selected && g.membership === 'member')}));
+      D.groupDirty = true; manageFacebookGroups('joinGroups'); break;
     }
     case 'groupSave': manageFacebookGroups('save'); break;
     case 'groupJoin': manageFacebookGroups('joinGroups'); break;
@@ -791,5 +874,5 @@
     }
   });
 
-  window.AreaDiscovery = {view, onRender};
+  window.AreaDiscovery = {view, onRender, state: () => ({busy: D.busy, browserBusy: D.browserBusy, browserNotice: D.browserNotice, queued: D.groupAddQueued})};
 })();

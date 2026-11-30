@@ -22,3 +22,19 @@
 .discovery-heading{gap:16px;align-items:center;flex-wrap:wrap}.discovery-heading .btn{white-space:normal}.discovery-area-run summary{cursor:pointer}.discovery-area-run .row{flex-wrap:wrap}.discovery-area-run p{overflow-wrap:anywhere}
 @media(min-width:1100px){.discovery-facts{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:767px){.discovery-location{grid-template-columns:1fr}.discovery-source{min-width:0}.discovery-facts{grid-template-columns:1fr}.discovery-record{padding:14px}}
+
+.gr-report{margin:14px 0;padding:14px;border:1px solid #dbe4f3;border-radius:12px;background:#f8fbff;display:flex;flex-direction:column;gap:10px}
+.gr-bar{height:8px;border-radius:6px;background:#e3eaf5;overflow:hidden}.gr-bar i{display:block;height:100%;background:#2563eb;transition:width .3s}
+.gr-chips{display:flex;flex-wrap:wrap;gap:8px}
+.gr-chip{padding:5px 10px;border-radius:999px;font-size:13px;border:1px solid transparent}
+.gr-chip.good{background:#e7f7ee;color:#11603a;border-color:#bfe8cf}.gr-chip.warn{background:#fff6e5;color:#8a5300;border-color:#f6dca8}
+.gr-chip.bad{background:#fdecec;color:#a11d1d;border-color:#f5c2c2}.gr-chip.info{background:#eaf1ff;color:#1d4ed8;border-color:#c9dafd}
+.gr-group{border:1px solid #e3e8f0;border-radius:10px;background:#fff}.gr-group>summary{cursor:pointer;padding:10px 12px;font-size:14px}
+.gr-group.bad>summary{border-left:4px solid #e04646;border-radius:10px}.gr-group.warn>summary{border-left:4px solid #f0a020;border-radius:10px}
+.gr-group.good>summary{border-left:4px solid #22a05a;border-radius:10px}.gr-group.info>summary{border-left:4px solid #2563eb;border-radius:10px}
+.gr-fix{padding:0 12px 8px;gap:8px;flex-wrap:wrap}
+.gr-rows{max-height:320px;overflow:auto;border-top:1px solid #eef1f6}
+.gr-row{display:grid;grid-template-columns:minmax(140px,1.2fr) 2fr auto;gap:10px;align-items:center;padding:7px 12px;border-bottom:1px solid #f1f3f7;font-size:13px}
+.gr-row a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gr-row span{color:#555}
+
+.gr-alert{background:#fdecec;color:#a11d1d;border:1px solid #f5c2c2;border-radius:10px;padding:10px 12px;font-weight:600}
