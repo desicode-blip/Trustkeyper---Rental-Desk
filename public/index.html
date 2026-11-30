@@ -585,7 +585,7 @@ body.withcall #main{margin-right:min(640px,50vw)}
  .head{flex-wrap:wrap!important;gap:10px;min-height:0!important}.head>div:first-child{flex:1 1 100%!important;min-width:0;width:100%}.head h1{font-size:26px}.tools .filterbar .fctl{flex:none}.head .btn.primary{width:100%;justify-content:center}
  .tools{gap:8px}.tools .search{flex:1 1 100%;min-width:0}.tools .sortbar{flex:1 1 100%;max-width:100%}.tools .filterbar{flex-wrap:nowrap;overflow-x:auto}
  .tools.searching .sortbar{flex:0 0 0}
- .card{padding:12px}.hdwrap{flex-wrap:wrap}.hdright{flex-basis:100%}.stcol{flex-direction:row;flex-wrap:wrap;align-items:center}
+ .card{padding:12px}.hdwrap{flex-wrap:wrap}.hdright{flex-basis:100%}.stcol{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end}
  .fgrid,.rentpair,.furow,.mcgrid,.drow{grid-template-columns:1fr!important}.fgrid .field,.ctl{min-width:0;width:100%}.chipset{flex-wrap:wrap}
  .twrow{flex-wrap:wrap}.twact{width:100%;justify-content:flex-end}.thead{flex-wrap:wrap}.tright{width:100%;justify-content:space-between}
  .modal{width:calc(100vw - 32px)!important;max-width:none!important;max-height:calc(100vh - 32px);overflow:auto}
@@ -643,7 +643,7 @@ a.brand{color:inherit;text-decoration:none;cursor:pointer;border-radius:12px}a.b
 html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open body{padding-right:var(--sbw,0px)}.overlay,.modal{overscroll-behavior:contain}
 .cgate{max-width:640px}.cgate h1{margin:0 0 6px}.cgate h2{font-size:18px;margin:22px 0 4px}.cgsteps{display:grid;gap:8px;margin:16px 0}.cgsteps>div{display:flex;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px}.cgsteps b{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--green-soft);color:var(--accent);flex:none}.cgate .aform{display:grid;gap:10px;max-width:420px;margin-top:10px}.cgate .authtabs{margin-top:10px}
 .cbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin-bottom:14px;font-size:14px}.cbar svg{width:16px;height:16px;color:var(--accent)}.cbar span{flex:1}
-#main .card.collapsed .cbody{display:none}#main .card.collapsed .hdwrap{cursor:pointer}#main .card.collapsed{padding-bottom:4px}.ctog{align-self:flex-end;font-size:14px;white-space:nowrap}#layer .ctog{display:none}#main .card .hdwrap:hover .ctog{text-decoration:underline}
+#main .card.collapsed .cbody{display:none}#main .card.collapsed .hdwrap{cursor:pointer}#main .card.collapsed{padding-bottom:4px}.ctog{align-self:flex-end;font-size:14px;white-space:nowrap}#main .card .hdright{flex-direction:column;align-items:flex-end;gap:10px}#main .card .hdright .ctog{margin-top:auto}#layer .ctog{display:none}#main .card .hdwrap:hover .ctog{text-decoration:underline}
 .tag.blmaybe{border:1px dashed currentColor;background:transparent}.tag.blmaybe.broker{color:var(--amber)}.tag.blmaybe.orig{color:var(--accent)}
 </style>
 </head>
@@ -663,8 +663,8 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-firestore-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-storage-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
-<link rel="stylesheet" href="/discovery.css?v=154">
-<script src="/discovery.js?v=154"></script>
+<link rel="stylesheet" href="/discovery.css?v=155">
+<script src="/discovery.js?v=155"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
