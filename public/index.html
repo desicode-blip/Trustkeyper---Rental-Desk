@@ -643,6 +643,7 @@ a.brand{color:inherit;text-decoration:none;cursor:pointer;border-radius:12px}a.b
 html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open body{padding-right:var(--sbw,0px)}.overlay,.modal{overscroll-behavior:contain}
 .cgate{max-width:640px}.cgate h1{margin:0 0 6px}.cgate h2{font-size:18px;margin:22px 0 4px}.cgsteps{display:grid;gap:8px;margin:16px 0}.cgsteps>div{display:flex;gap:10px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px}.cgsteps b{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--green-soft);color:var(--accent);flex:none}.cgate .aform{display:grid;gap:10px;max-width:420px;margin-top:10px}.cgate .authtabs{margin-top:10px}
 .cbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin-bottom:14px;font-size:14px}.cbar svg{width:16px;height:16px;color:var(--accent)}.cbar span{flex:1}
+#main .card.collapsed .cbody{display:none}#main .card.collapsed .hdwrap{cursor:pointer}#main .card.collapsed{padding-bottom:4px}.ctog{align-self:flex-end;font-size:14px;white-space:nowrap}#layer .ctog{display:none}#main .card .hdwrap:hover .ctog{text-decoration:underline}
 </style>
 </head>
 <body>
@@ -1300,11 +1301,13 @@ function card(l,{opts,num,queue,pairMode,serial}={}){
   <button class="btn danger" data-act="delete" data-id="${id}">${icon('trash-2')}Delete</button></div></section>`;
  const sc=(l.sheetChanges||[]);const sheetBox=sc.length?`<section class="sheetbox"><h4>${icon('sheet')}Updated in the Google Sheet</h4>${sc.map((c,i)=>`<div class="sheetrow"><span><b>${esc(c.label)}:</b> <s>${esc(c.from||'blank')}</s> → <b>${esc(c.to)}</b></span><span class="row"><button class="btn primary" data-act="sheetaccept" data-id="${id}" data-i="${i}">Accept</button><button class="btn" data-act="sheetreject" data-id="${id}" data-i="${i}">Reject</button></span></div>`).join('')}</section>`:'';
  const cs=l.closeSurvey||{};const closedBox=l.status==='closed'?`<section class="sheetbox closedbox"><h4>${icon('archive')}${esc(leadClosureLabel(l))}${l.closedAt?' · '+shownDate(l.closedAt):''}</h4>${cs.from||cs.place||cs.rent||cs.who||cs.notes?`<p class="place">${[cs.from?(owner?'Rented from ':'Moved in ')+shownDate(cs.from):'',cs.place?'At '+esc(cs.place):'',cs.rent?'Rent ₹'+esc(cs.rent):'',cs.who?esc(cs.who):'',cs.notes?esc(cs.notes):''].filter(Boolean).join(' · ')}</p>`:''}${l.checkBackOn?`<p class="place"><b>Check back on ${shownDate(l.checkBackOn)}:</b> ${esc(l.checkBackNote||'')}</p>`:''}<div class="row"><button class="btn" data-act="survey" data-id="${id}">Record new update</button>${date(l.checkBackOn)&&date(l.checkBackOn)<=today()?`<button class="btn" data-act="checkedback" data-id="${id}">Called, no change</button>`:''}<button class="btn primary" data-act="reactivate" data-id="${id}">${owner?'Available again':'Looking again'}</button></div></section>`:'';
- const head=`<div class="hdwrap"><div class="hdleft">${top}${ess}${chips}</div>${thumb?`<div class="hdmid">${thumb}</div>`:'<div class="hdspace"></div>'}<div class="hdright">${stateHtml}</div></div>`;
- const body=`<div class="cardmain">${head}${closedBox}${sheetBox}${ask}${optCols(fieldsBlock(l,d))}${saveBtn}${notes}${status}</div>`;
- const cls=`card ${st} ${num&&l.matchCompleted?'done':''} ${isGolden(l)?'golden':''}`;
+ const open=!!S.expanded?.has(l.id);
+ const tog=`<button type="button" class="btn link ctog" data-act="ctoggle" data-id="${id}" aria-expanded="${open}">${icon(open?'chevron-up':'chevron-down')}${open?'Collapse':'Show details'}</button>`;
+ const head=`<div class="hdwrap" data-ctoggle="${id}"><div class="hdleft">${top}${ess}${chips}</div>${thumb?`<div class="hdmid">${thumb}</div>`:'<div class="hdspace"></div>'}<div class="hdright">${stateHtml}${tog}</div></div>`;
+ const body=`<div class="cardmain">${head}<div class="cbody">${closedBox}${sheetBox}${ask}${optCols(fieldsBlock(l,d))}${saveBtn}${notes}${status}</div></div>`;
+ const cls=`card ${st} ${num&&l.matchCompleted?'done':''} ${isGolden(l)?'golden':''} ${open?'expanded':'collapsed'}`;
  if(opts&&(num||pairMode)&&l.kind==='tenant'&&l.status!=='closed'){
-  return `<article class="${cls} pair" data-card="${id}">${body}${dealPanel(l,opts)}${matchCalls(l,opts)}</article>`;
+  return `<article class="${cls} pair" data-card="${id}">${body}${dealPanel(l,opts)}<div class="cbody">${matchCalls(l,opts)}</div></article>`;
  }
  return `<article class="${cls}" data-card="${id}">${body}</article>`;
 }
@@ -1683,6 +1686,7 @@ document.addEventListener('click',async e=>{
  const act=b.dataset.act,id=b.dataset.id,l=id?S.byId.get(id):null;
  if(act==='closemodal'){if(S.modal?.type==='leadpop'){closeLeadPop();return;}keepAdd();S.modal=null;renderLayer();return;}
  if(act==='lpfull'){goLead(b.dataset.id);return;}
+ if(act==='ctoggle'){toggleCard(b.dataset.id);return;}
  if(act==='golead'&&b.dataset.id){S.byId.has(b.dataset.id)?openLeadPop(b.dataset.id):toast('That lead is not on this desk.');return;}
  if(act==='sgmode'){SG.email=document.getElementById('sgemail')?.value||SG.email;SG.mode=b.dataset.k;SG.msg='';render(true);return;}
  if(act==='sgforgot'){const e=(document.getElementById('sgemail')?.value||'').trim();if(!/^\S+@\S+\.\S+$/.test(e)){SG.msg='Type your email first, then tap Forgot password.';SG.kind='bad';render(true);return;}try{await window.stageApp().auth().sendPasswordResetEmail(e);}catch(x){}SG.email=e;SG.msg='If this email has a collector account, a reset link is on its way.';SG.kind='good';render(true);return;}
@@ -2237,6 +2241,9 @@ function applyNav(s){S.view=s.v||'today';S.tab=s.tab||'incomplete';S.mtab=s.mtab
  render(true);renderLayer();const y=s.y||0;const go=n=>{window.scrollTo(0,y);if(Math.abs(scrollY-y)>4&&n>0){if(document.querySelector('#main [data-more]'))moreCards();requestAnimationFrame(()=>go(n-1));}};requestAnimationFrame(()=>go(8));}
 let navScrollT=0;addEventListener('scroll',()=>{clearTimeout(navScrollT);navScrollT=setTimeout(()=>{if(history.state&&history.state.rd){try{history.replaceState({...history.state,y:Math.round(scrollY)},'');}catch(e){}}},150);},{passive:true});
 addEventListener('popstate',e=>{const s=e.state;if(s&&s.rd){applyNav(s);return;}const v=location.hash.replace('#','');applyNav({v:VIEWS.includes(v)?v:'today',y:0});});
+function toggleCard(id){S.expanded||=new Set();S.expanded.has(id)?S.expanded.delete(id):S.expanded.add(id);renderCard(id);}
+/* Clicking the top of a card (not its buttons or links) opens or closes it. */
+document.addEventListener('click',e=>{const hd=e.target.closest('#main [data-ctoggle]');if(!hd||e.target.closest('button,a,input,select,textarea,label,summary,details,[data-act]'))return;if(window.getSelection&&String(window.getSelection()).length)return;toggleCard(hd.dataset.ctoggle);});
 function openLeadPop(id){if(!S.byId.has(id))return;saveNav();S.modal={type:'leadpop',id};renderLayer();pushNav();}
 function closeLeadPop(){if(history.state&&history.state.rd&&history.state.m){history.back();return;}S.modal=null;renderLayer();}
 
@@ -2267,9 +2274,11 @@ document.addEventListener('submit',async ev=>{if(ev.target.id!=='sgform')return;
  SG.busy=false;render(true);});
 async function deskImportDiscovery(r){const c=r.verification?.contact?.phone?r.verification.contact:(r.contact||{});const ph=String(c.phone||'').replace(/\D/g,'').slice(-10);
  if(!/^[6-9]\d{9}$/.test(ph))throw new Error('This record has no usable mobile number, so it cannot be added.');
- const kind=r.kind==='property'?'owner':'tenant';const ex=S.leads.find(l=>l.discoveryId===r.id)||S.leads.find(l=>l.kind===kind&&String(l.phone||'').replace(/\D/g,'').slice(-10)===ph&&(kind==='tenant'||!r.unit||String(l.unit||'')===String(r.unit)));
+ const kind=r.kind==='property'?'owner':'tenant';const same=l=>String(l.phone||'').replace(/\D/g,'').slice(-10)===ph;const amt0=String((kind==='owner'?r.rent:r.budget)||'');
+ /* One phone can post many different homes (usually a broker): homes only merge when the same flat/society and rent match. Tenants merge by phone. */
+ const ex=S.leads.find(l=>l.discoveryId===r.id)||S.leads.find(l=>l.kind===kind&&same(l)&&(kind==='tenant'||(r.unit?String(l.unit||'')===String(r.unit):String(l.society||'').toLowerCase()===String(r.society||'').toLowerCase()&&String(l.amountText||'').replace(/\D/g,'')===amt0)));
  if(ex)return ex.id;
- const amt=kind==='owner'?r.rent:r.budget;const l=newLead(kind);const txt=[r.title,r.description,c.name].join(' ');const broker=/\b(broker(age)?|agent|commission|realtor|consultant|property dealer|real estate)\b/i.test(txt)&&!/\b(no|without|zero)\s+(broker(age)?|commission)\b/i.test(txt);if(broker){l.isBroker=true;l.posterType='agent';}else{l.posterType='owner_or_tenant';}
+ const amt=kind==='owner'?r.rent:r.budget;const l=newLead(kind);const txt=[r.title,r.description,c.name].join(' ');const broker=/\b(broker(age)?|agent|commission|realtor|consultant|property dealer|real estate)\b/i.test(txt)&&!/\b(no|without|zero)\s+(broker(age)?|commission)\b/i.test(txt);const multi=(window.PHONE_POSTS?.get(ph)||0)>1||S.leads.some(l=>l.kind==='owner'&&same(l));if(broker||(kind==='owner'&&multi)){l.isBroker=true;l.posterType='agent';}else{l.posterType='owner_or_tenant';}
  Object.assign(l,{name:String(c.name||'').slice(0,80),phone:ph,society:r.society||'',locality:r.location?.locality||'',unit:r.unit||'',requirement:[r.bhk&&(r.bhk+(/bhk|rk/i.test(r.bhk)?'':' BHK')),r.furnishing,r.scope].filter(Boolean).join(' '),
   amountText:amt?'₹'+Number(amt).toLocaleString('en-IN'):'',source:'Facebook leads · '+(r.sourceName||'collector'),sourceUrl:r.sourceUrl||'',notes:String(r.description||'').slice(0,1500),discoveryId:r.id,listedAt:r.listedAt||null,
   contactBasis:c.basis||'published_enquiry'});
@@ -2288,7 +2297,7 @@ async function collectorSync(force){if(COLLECT_SYNC_BUSY||!FB.admin||S.viewAs||!
   const seen=new Set();for(const a of areas){if(seen.has(a.location.key))continue;seen.add(a.location.key);let c2;let pages=0;do{const p=await call({action:'list',location:a.location,...(c2?{cursor:c2}:{})});await window.deskAutoImport(p.records||[]);c2=p.nextCursor;pages++;}while(c2&&pages<20);}
  }catch(e){console.warn('collector sync',e);}finally{COLLECT_SYNC_BUSY=false;}}
 setInterval(()=>collectorSync(false),5*60000);
-window.deskAutoImport=async function(records){if(!FB.admin||S.viewAs)return;let n=0;
+window.deskAutoImport=async function(records){if(!FB.admin||S.viewAs)return;let n=0;window.PHONE_POSTS=new Map();for(const r of records||[]){if(r?.kind!=='property')continue;const p=String((r.verification?.contact?.phone||r.contact?.phone)||'').replace(/\D/g,'').slice(-10);if(p)window.PHONE_POSTS.set(p,(window.PHONE_POSTS.get(p)||0)+1);}
  for(const r of records||[]){if(!r||AUTOIMP.has(r.id))continue;const v=r.verification;const loc=r.location||{};if(!(loc.stateCode==='TS'||/hyderabad|secunderabad|cyberabad|rangareddy|ranga reddy|medchal|sangareddy/i.test([loc.city,loc.state].join(' '))))continue;
   if(v?.decision==='rejected'||['rented','not_looking'].includes(v?.availability))continue;
   const c=v?.contact?.phone?v.contact:(r.contact||{});if(!/^[6-9]\d{9}$/.test(String(c.phone||'').replace(/\D/g,'').slice(-10)))continue;
@@ -2296,7 +2305,7 @@ window.deskAutoImport=async function(records){if(!FB.admin||S.viewAs)return;let 
   AUTOIMP.add(r.id);try{const before=S.leads.length;const id=await deskImportDiscovery(r);r.deskLeadId=id;if(S.byId.get(id)?.discoveryId===r.id||S.leads.length>before)n++;}catch(e){AUTOIMP.delete(r.id);}}
  if(n)toast(n+' new Facebook lead'+(n>1?'s':'')+' added to Tenants / Properties / Brokers.');};
 
-function goLead(id){const l=S.byId.get(id);if(!l)return;saveNav();if(S.modal?.type==='leadpop')S.modal=null;renderLayer();S.view=isBroker(l)?'brokers':l.kind==='owner'?'properties':'tenants';S.tab='all';S.onlyClosed=l.status==='closed';S.query=phone(l.phone)||l.name||'';S.source='all';S.contact='all';window.scrollTo(0,0);render(true);pushNav();setTimeout(()=>{const el=document.querySelector(`#main [data-card="${CSS.escape(id)}"]`);el?.scrollIntoView({block:'start'});window.scrollBy(0,-12);saveNav();if(el){el.classList.add('jumped');setTimeout(()=>el.classList.remove('jumped'),1800);}},60);}
+function goLead(id){const l=S.byId.get(id);if(!l)return;(S.expanded||=new Set()).add(id);saveNav();if(S.modal?.type==='leadpop')S.modal=null;renderLayer();S.view=isBroker(l)?'brokers':l.kind==='owner'?'properties':'tenants';S.tab='all';S.onlyClosed=l.status==='closed';S.query=phone(l.phone)||l.name||'';S.source='all';S.contact='all';window.scrollTo(0,0);render(true);pushNav();setTimeout(()=>{const el=document.querySelector(`#main [data-card="${CSS.escape(id)}"]`);el?.scrollIntoView({block:'start'});window.scrollBy(0,-12);saveNav();if(el){el.classList.add('jumped');setTimeout(()=>el.classList.remove('jumped'),1800);}},60);}
 /* ===== Profile ===== */
 function profileView(){const p=S.profile||{},u=FB.user;const how=(u?.providerData||[]).map(x=>x.providerId==='password'?'Email and password':x.providerId==='google.com'?'Google':x.providerId).join(', ');
  return `<div class="head"><div><h1>${tr('Profile')}</h1><p class="sub">Your details and language. Only you and the admin can see these.</p></div></div>
