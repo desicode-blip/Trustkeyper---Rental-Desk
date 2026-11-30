@@ -103,13 +103,30 @@
       if (action === 'discoverGroups' || action === 'addGroup' || action === 'discoverAndJoin') {
         let specific;
         if (action === 'addGroup') {
-          let url; try {url = new URL(D.groupUrlDraft.trim());} catch {throw new Error('Paste a Facebook group URL.');}
-          if (url.protocol !== 'https:' || url.hostname !== 'www.facebook.com' || url.username || url.password || !/^\/groups\/[\w.-]+\/?$/.test(url.pathname)) throw new Error('Use a Facebook group URL, not a profile or post.');
-          specific = [{url: url.origin + url.pathname, name: 'Selected group'}];
+          // Paste one link or a whole list (from Sheets, Docs, Word…): every Facebook group link in the text is added.
+          const ids = [...new Set([...String(D.groupUrlDraft || '').matchAll(/(?:https?:\/\/)?(?:www\.|m\.|web\.)?facebook\.com\/groups\/([\w.-]+)/gi)].map(m => m[1]).filter(id => !/^(feed|discover|joins|search|create)$/i.test(id)))];
+          if (!ids.length) throw new Error('Paste one or more Facebook group links (facebook.com/groups/…).');
+          specific = ids.map(id => ({url: 'https://www.facebook.com/groups/' + id + '/', name: 'Selected group'}));
         }
         let result, matching = new Set(), discoveryBatches = 0;
         do {
-          ({result} = await agentRequest(specific ? 'inspectGroups' : 'discoverGroups', location, 90000, {groups: specific}));
+          if (specific) {
+            const all = specific, got = [];
+            for (let i = 0; i < all.length && !D.groupStop; i += 10) {
+              D.groupNotice = `Adding groups ${i + 1}–${Math.min(i + 10, all.length)} of ${all.length}…`; redraw();
+              try {
+                const r = (await agentRequest('inspectGroups', location, 180000, {groups: all.slice(i, i + 10)})).result;
+                if (r.groups?.length) {D.facebookGroups = (await call({action: 'observeFacebookGroups', location, groups: r.groups})).groups; got.push(...r.groups);}
+                if (r.batchId) await agentRequest('ackDiscovery', location, 15000, {batchId: r.batchId});
+              } catch (err) {D.groupNotice = `Some groups could not be read (${err.message}). Continuing…`; redraw();}
+            }
+            const want = new Set([...D.facebookGroups.filter(g => g.selected).map(g => g.url), ...all.map(g => g.url)]);
+            try {D.facebookGroups = (await call({action: 'selectFacebookGroups', location, urls: [...want].filter(u => D.facebookGroups.some(g => g.url === u))})).groups;} catch (err) {}
+            D.groupUrlDraft = '';
+            D.groupNotice = `${got.length} of ${all.length} pasted groups read and selected for collection. Groups you have not joined are marked; join them yourself in Facebook.`;
+            return;
+          }
+          ({result} = await agentRequest('discoverGroups', location, 90000, {groups: specific}));
           D.facebookGroups = (await call({action: 'observeFacebookGroups', location, groups: result.groups || []})).groups;
           for (const group of result.groups || []) if (groupJoinMatch(group, location)) matching.add(group.url);
           if (result.batchId) await agentRequest('ackDiscovery', location, 15000, {batchId: result.batchId});
@@ -581,7 +598,7 @@
     const membership = value => ({unknown: 'Check membership', not_joined: 'Not joined', pending: 'Awaiting admin approval', member: 'Joined', questions_required: 'Questions or rules need attention', unavailable: 'Unavailable', login_required: 'Facebook sign-in needed', access_blocked: 'Facebook access check required'}[value] || value);
     return `<section class="panel"><div class="row"><h2>Facebook group memberships</h2><span class="grow"></span>${D.groupManaging ? '<button class="btn" data-discovery="groupStop">Pause group requests</button>' : ''}<button class="btn" data-discovery="groupDiscover" ${disabled}>Find Facebook groups</button><button class="btn" data-discovery="groupDiscoverJoin" ${disabled}>Discover and join matching groups</button></div>
       <p class="place">Choose groups for the area above. Discover and join queues all matching groups returned by the visible area searches, processing membership requests in small batches using your current Facebook account and saves the area for daily collection. After approval, searches include selected joined groups you can access. Complete membership questions and group rules yourself in Facebook.</p>
-      <div class="row"><label class="field grow"><span class="lab">Specific Facebook group URL</span><input type="url" data-discovery-field="groupUrlDraft" value="${e(D.groupUrlDraft)}" placeholder="https://www.facebook.com/groups/…" ${disabled}></label><button class="btn" data-discovery="groupAdd" ${disabled}>Add group URL</button></div>
+      <div class="row"><label class="field grow"><span class="lab">Facebook group links: paste one or a whole list</span><textarea rows="5" data-discovery-field="groupUrlDraft" placeholder="Paste links straight from Google Sheets, Docs or Word. One per line, or mixed with other text.&#10;https://www.facebook.com/groups/…&#10;https://www.facebook.com/groups/…" ${disabled}>${e(D.groupUrlDraft)}</textarea><small class="place">${(() => {const n = new Set([...String(D.groupUrlDraft || '').matchAll(/facebook\.com\/groups\/([\w.-]+)/gi)].map(m => m[1])).size; return n ? n + ' group link' + (n > 1 ? 's' : '') + ' found' : 'Links are picked out automatically; duplicates are ignored.';})()}</small></label><button class="btn" data-discovery="groupAdd" ${disabled}>Add all groups</button></div>
       ${!groupCapable() ? '<p role="status">Reload the browser companion and refresh this page to enable group membership controls (version 0.3.0).</p>' : ''}
       ${D.groupLocation ? `<p class="place">Groups for ${e(locationLabel(D.groupLocation))}${D.groupDirty ? ' · Selection not saved yet' : ''}</p>` : ''}
       ${D.facebookGroups.length ? `<div class="discovery-sources">${D.facebookGroups.map((group, index) => `<label class="discovery-source"><span><input type="checkbox" data-facebook-group="${index}" ${group.selected ? 'checked' : ''} ${disabled}> <b>${e(group.name)}</b></span><span class="tag">${e(membership(group.membership))}</span><small>${e(group.visibility)} group · <a href="${e(group.url)}" target="_blank" rel="noopener noreferrer">Open group</a></small>${group.message ? `<small>${e(group.message)}</small>` : ''}</label>`).join('')}</div>
@@ -678,6 +695,7 @@
     const field = event.target.dataset.discoveryField;
     if (!field || event.target.tagName === 'SELECT' || event.target.type === 'checkbox') return;
     D[field] = event.target.value;
+    if (field === 'groupUrlDraft') { const n = new Set([...String(D.groupUrlDraft).matchAll(/facebook\.com\/groups\/([\w.-]+)/gi)].map(m => m[1])).size; const sm = event.target.parentElement.querySelector('small'); if (sm) sm.textContent = n ? n + ' group link' + (n > 1 ? 's' : '') + ' found' : 'Links are picked out automatically; duplicates are ignored.'; }
     if (['city', 'locality'].includes(field)) { D.placeId = ''; D.placeAddress = ''; D.places = []; }
     // Enable the import action without replacing the text input's caret/focus.
     const button = document.querySelector('[data-discovery="import"]');
