@@ -225,6 +225,17 @@
     } catch (err) {W.error = err.message; for (const r of rows) if (r.cat === 'waiting') Object.assign(r, {cat: 'failed', reason: err.message, fix: 'retry'});}
     finally {D.groupReport.running = false; D.groupReport.done = rows.length; W.step = 'done'; W.stop = false; D.busy = ''; redraw();}
   }
+  function ensureGroups() {
+    const area = String(D.city || '').trim().length > 1 && String(D.locality || '').trim().length > 1;
+    if (!area || D.busy) return;
+    if (D.groupLocation && D.groupLocation.locality.toLowerCase() === D.locality.trim().toLowerCase() && D.groupLocation.city.toLowerCase() === D.city.trim().toLowerCase()) return;
+    task('Loading groups for ' + D.locality + '…', async () => {const {location} = await call({action: 'resolve', location: currentLocation()}); await loadFacebookGroups(location);});
+  }
+  function prefillArea() {
+    if (D.prefilled || D.city || D.locality || !D.watches.length) return;
+    const w = schVisible().find(x => x.enabled) || schVisible()[0]; if (!w) return;
+    D.prefilled = true; D.stateCode = w.location.stateCode; D.city = w.location.city; D.locality = w.location.locality; D.sources = [...w.sources];
+  }
   function wizardHtml() {
     const W = D.wiz; if (!W) return '';
     const head = n => `<div class="wz-steps">${['How to search', 'Pick groups', 'Join'].map((t, i) => `<span class="${i + 1 === n ? 'on' : i + 1 < n ? 'done' : ''}"><b>${i + 1}</b> ${t}</span>`).join('')}</div>`;
@@ -781,16 +792,24 @@
 
   function facebookGroupsHtml() {
     const disabled = D.busy || D.browserBusy || !groupCapable() ? 'disabled' : '';
-    const membership = value => ({unknown: 'Check membership', not_joined: 'Not joined', pending: 'Awaiting admin approval', member: 'Joined', questions_required: 'Questions or rules need attention', unavailable: 'Unavailable', login_required: 'Facebook sign-in needed', access_blocked: 'Facebook access check required'}[value] || value);
-    return `<section class="panel"><div class="row"><h2>Facebook group memberships</h2><span class="grow"></span>${D.groupManaging ? '<button class="btn" data-discovery="groupStop">Pause group requests</button>' : ''}<button class="btn" data-discovery="groupDiscover" ${disabled}>Find Facebook groups</button><button class="btn" data-discovery="groupDiscoverJoin" ${disabled}>Discover and join matching groups</button></div>
-      <p class="place">Choose groups for the area above. Discover and join queues all matching groups returned by the visible area searches, processing membership requests in small batches using your current Facebook account and saves the area for daily collection. After approval, searches include selected joined groups you can access. Complete membership questions and group rules yourself in Facebook.</p>
-      <div class="row"><label class="field grow"><span class="lab">Facebook group links: paste one or a whole list</span><textarea rows="5" data-discovery-field="groupUrlDraft" placeholder="Paste links straight from Google Sheets, Docs or Word. One per line, or mixed with other text.&#10;https://www.facebook.com/groups/…&#10;https://www.facebook.com/groups/…">${e(D.groupUrlDraft)}</textarea><small class="place">${(() => {const n = new Set([...String(D.groupUrlDraft || '').matchAll(/facebook\.com\/groups\/([\w.-]+)/gi)].map(m => m[1])).size; return n ? n + ' group link' + (n > 1 ? 's' : '') + ' found' : 'Links are picked out automatically; duplicates are ignored.';})()}</small></label><button class="btn primary" data-discovery="groupAdd" ${groupCapable() ? '' : 'disabled title="Connect the browser companion first"'}>${D.groupAddQueued ? 'Starting soon…' : 'Add all groups'}</button></div>
+    const membership = value => ({unknown: 'Not checked', not_joined: 'Not joined', pending: 'Waiting for approval', member: 'Joined', questions_required: 'Answer questions', unavailable: 'Unavailable', login_required: 'Sign in to Facebook', access_blocked: 'Facebook check needed'}[value] || value);
+    const tone = v => v === 'member' ? 'ok' : v === 'pending' ? 'info' : ['login_required', 'access_blocked', 'unavailable'].includes(v) ? 'bad' : v === 'unknown' || !v ? '' : 'warn';
+    const G = D.facebookGroups, f = D.groupFilter || 'all';
+    const known = ['member', 'pending', 'not_joined', 'unknown'], mb = g => g.membership || 'unknown', match = (g, k) => k === 'all' || (k === 'other' ? !known.includes(mb(g)) : mb(g) === k);
+    const cnt = k => G.filter(g => match(g, k)).length;
+    const shown = G.map((g, i) => [g, i]).filter(([g]) => match(g, f));
+    return `<div class="fl-area-ctx">${ic('map-pin')} Groups for <b>${e(D.groupLocation ? locationLabel(D.groupLocation) : (D.locality ? D.locality + ', ' + D.city : 'no area chosen'))}</b> <button class="btn link" data-discovery="tab" data-tab="areas">Change area</button></div>
+      ${!groupCapable() ? `<div class="fl-banner warn">${ic('plug')} Connect the Chrome extension first. <button class="btn link" data-discovery="tab" data-tab="setup">How to set it up</button></div>` : ''}
+      <div class="fl-cards2">
+        <div class="fl-card"><div class="fl-card-ic blue">${ic('search')}</div><div><h3>Find and join groups</h3><p class="place">Tell us keywords or a few groups you like. We find matching groups; you tick the ones to join.</p><button class="btn primary" data-discovery="groupDiscoverJoin" ${disabled}>${ic('sparkles')} Find groups</button></div></div>
+        <div class="fl-card"><div class="fl-card-ic green">${ic('link')}</div><div class="grow"><h3>Add groups from links</h3><textarea rows="3" data-discovery-field="groupUrlDraft" placeholder="Paste one link or a whole list from Sheets, Docs or Word">${e(D.groupUrlDraft)}</textarea><div class="row"><small class="place">${(() => {const n = new Set([...String(D.groupUrlDraft || '').matchAll(/facebook\.com\/groups\/([\w.-]+)/gi)].map(m => m[1])).size; return n ? n + ' group link' + (n > 1 ? 's' : '') + ' found' : 'Duplicates and other links are ignored.';})()}</small><span class="grow"></span><button class="btn primary" data-discovery="groupAdd" ${groupCapable() ? '' : 'disabled'}>${ic('plus')} ${D.groupAddQueued ? 'Starting soon…' : 'Add all groups'}</button></div></div></div>
+      </div>
+      ${D.groupNotice ? `<p role="status" class="${/^Could not start/.test(D.groupNotice) ? 'gr-alert' : 'fl-note'}">${e(D.groupNotice)}</p>` : ''}
       ${groupReportHtml()}
-      ${!groupCapable() ? '<p role="status">Reload the browser companion and refresh this page to enable group membership controls (version 0.3.0).</p>' : ''}
-      ${D.groupLocation ? `<p class="place">Groups for ${e(locationLabel(D.groupLocation))}${D.groupDirty ? ' · Selection not saved yet' : ''}</p>` : ''}
-      ${D.facebookGroups.length ? `<div class="row gr-selall"><label><input type="checkbox" data-discovery="grpAll" ${D.facebookGroups.every(g => g.selected) ? 'checked' : ''} ${disabled}> <b>Select all ${D.facebookGroups.length} groups</b></label><span class="place">${D.facebookGroups.filter(g => g.selected).length} selected</span></div><div class="discovery-sources">${D.facebookGroups.map((group, index) => `<label class="discovery-source"><span><input type="checkbox" data-facebook-group="${index}" ${group.selected ? 'checked' : ''} ${disabled}> <b>${e(group.name)}</b></span><span class="tag">${e(membership(group.membership))}</span><small>${e(group.visibility)} group · <a href="${e(group.url)}" target="_blank" rel="noopener noreferrer">Open group</a></small>${group.message ? `<small>${e(group.message)}</small>` : ''}</label>`).join('')}</div>
-      <div class="row"><button class="btn" data-discovery="groupSave" ${disabled}>Save selected groups</button><button class="btn primary" data-discovery="groupJoin" ${disabled}>Join selected groups and collect</button><button class="btn" data-discovery="groupInspect" ${disabled}>Check access and collect</button>${queueCapable() && D.location ? `<button class="btn" data-discovery="groupContinue" ${disabled}>Continue saved scan</button>` : ''}</div>` : '<p class="place">Find groups, then select the groups to join or collect from.</p>'}
-      ${D.groupNotice ? `<p role="status" class="${/^Could not start/.test(D.groupNotice) ? 'gr-alert' : ''}">${e(D.groupNotice)}</p>` : ''}</section>`;
+      <div class="fl-subhead"><h3>${ic('users')} Your groups (${G.length})</h3>${G.length ? `<div class="fl-filters">${[['all', 'All'], ['member', 'Joined'], ['not_joined', 'Not joined'], ['pending', 'Waiting'], ['unknown', 'Not checked'], ['other', 'Needs attention']].filter(([k]) => k === 'all' || cnt(k)).map(([k, t]) => `<button class="fl-chipbtn ${f === k ? 'on' : ''}" data-discovery="grpFilter" data-f="${k}">${t} <b>${cnt(k)}</b></button>`).join('')}</div>` : ''}</div>
+      ${G.length ? `<div class="row gr-selall"><label><input type="checkbox" data-discovery="grpAll" ${G.every(g => g.selected) ? 'checked' : ''} ${disabled}> <b>Select all ${G.length}</b></label><span class="place">${G.filter(g => g.selected).length} selected for daily collection${D.groupDirty ? ' · <b class="fl-warn-t">not saved yet</b>' : ''}</span></div>
+      <div class="fl-groups">${shown.map(([group, index]) => `<label class="fl-group ${group.selected ? 'on' : ''}"><input type="checkbox" data-facebook-group="${index}" ${group.selected ? 'checked' : ''} ${disabled}><span class="fl-gname"><b>${e(group.name)}</b><small>${e(group.visibility || '')} group${group.message ? ' · ' + e(group.message) : ''}</small></span><span class="fl-pill ${tone(group.membership)}">${e(membership(group.membership))}</span><a href="${e(group.url)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">${ic('external-link')}</a></label>`).join('')}</div>
+      <div class="fl-actionbar"><button class="btn" data-discovery="groupSave" ${disabled}>${ic('save')} Save selection</button><button class="btn fl-b-blue" data-discovery="groupInspect" ${disabled}>${ic('shield-check')} Check access &amp; collect now</button>${queueCapable() && D.location ? `<button class="btn" data-discovery="groupContinue" ${disabled}>${ic('step-forward')} Continue saved scan</button>` : ''}<span class="grow"></span><button class="btn primary" data-discovery="groupJoin" ${disabled}>${ic('user-plus')} Join selected &amp; collect</button></div>` : `<div class="fl-empty">${ic('users')}<p>No groups for this area yet. Use <b>Find groups</b> or paste links above.</p></div>`}`;
   }
 
   // ---- Daily collection schedules: numbered, pause / resume / delete, team area suggestions ----
@@ -896,51 +915,82 @@
     return `<div class="wz-overlay" data-discovery="schBackdrop"><div class="wz-card" role="dialog" aria-modal="true">${body}</div></div>`;
   }
   function discoveredAreasHtml() {
-    return `<section class="panel discovery-area-run"><div class="row"><div><b>${D.areas.length} discovered ${D.areas.length===1 ? 'area' : 'areas'}</b><p class="place">Fetches previously searched and saved areas using their selected sources. Saves leads with usable contact numbers and refreshes existing source records. Accessible source coverage may be incomplete.</p></div></div>
-      ${D.areaBusy ? '<button class="btn" data-discovery="areasStop">Pause area collection</button>' : ''}
-      ${D.areaNotice ? `<p role="status" aria-live="polite">${e(D.areaNotice)}</p>` : ''}
-      ${D.areas.length ? `<details ${D.areaResults.length ? 'open' : ''}><summary>Included areas and results</summary>${D.areas.map(area=>{
-        const result = D.areaResults.find(r=>r.location.key===area.location.key);
-        return `<div class="discovery-job"><div class="row"><b>${e(locationLabel(area.location))}</b><span class="grow"></span><button class="btn" data-discovery="areaOpen" data-key="${e(area.location.key)}" ${D.busy || D.browserBusy ? 'disabled' : ''}>Show leads</button></div><p class="place">${area.sources.map(label).map(e).join(' · ')}</p>${result ? `<p>${e(status(result.status))} · ${result.created} new · ${result.updated} refreshed · ${result.withoutContact} without usable contact skipped</p>${result.messages.length ? `<p class="place">${result.messages.map(e).join(' ')}</p>` : ''}` : '<p class="place">Ready to fetch.</p>'}</div>`;
-      }).join('')}</details>` : '<p class="place">Search an area below to include it here. Saved daily areas are included too.</p>'}</section>`;
+    if (!D.areas.length) return '';
+    const sched = new Set(schVisible().map(w => w.location.key));
+    return `<details class="fl-sub" ${D.areaResults.length ? 'open' : ''}><summary>${ic('history')} Areas searched before (${D.areas.length})</summary>
+      <div class="fl-table">${D.areas.map(area => {
+        const r = D.areaResults.find(x => x.location.key === area.location.key);
+        return `<div class="fl-trow"><div><b>${e(locationLabel(area.location))}</b><small>${area.sources.map(label).map(e).join(' · ')}</small>${r ? `<small class="fl-ok">${e(status(r.status))} · ${r.created} new · ${r.updated} refreshed${r.withoutContact ? ` · ${r.withoutContact} skipped (no phone)` : ''}</small>` : ''}</div>
+          <div class="fl-acts">${sched.has(area.location.key) ? `<span class="fl-pill ok">${ic('calendar-check')} Scheduled</span>` : `<button class="btn fl-b-green" data-discovery="schArea" data-key="${e(area.location.key)}" ${D.busy ? 'disabled' : ''}>${ic('calendar-plus')} Schedule</button>`}<button class="btn fl-b-blue" data-discovery="areaOpen" data-key="${e(area.location.key)}" ${D.busy || D.browserBusy ? 'disabled' : ''}>${ic('inbox')} See leads</button></div></div>`;
+      }).join('')}</div></details>`;
   }
   function view() {
-    if (!FB.admin) return '<div class="empty"><h1>Area discovery</h1><p>This workspace is available to desk admins.</p></div>';
+    if (!FB.admin) return '<div class="empty"><h1>Facebook leads</h1><p>This workspace is available to desk admins.</p></div>';
     const sources = D.catalog?.sources || [], states = D.catalog?.states || [];
     const disabled = D.busy ? 'disabled' : '';
-    const results = D.records.filter(r => (D.kind === 'all' || r.kind === D.kind) && (D.sourceFilter === 'all' || r.sourceId === D.sourceFilter));
-    return `<div class="head discovery-heading"><div><h1>Area discovery</h1><p class="sub">Collect listings and tenant requests for your discovered areas.</p></div><button class="btn primary" data-discovery="areasRun" ${!D.catalog || D.busy || D.browserBusy ? 'disabled' : ''}>Fetch leads from discovered areas</button></div>
-      <div class="discovery-message" role="status" aria-live="polite">${D.busy ? e(D.busy) : e(D.notice)}</div>
-      ${D.error ? `<p class="msg-err" role="alert">${e(D.error)}</p>` : ''}
-      ${D.catalog?.contactNumberRequired ? '<p class="place">Only leads with a usable enquiry contact number are saved. Posts without a number, masked numbers and contact-reveal-only listings are skipped.</p>' : ''}
-      ${D.catalog ? discoveredAreasHtml() : ''}
-      ${!D.catalog ? `<section class="panel"><p>${D.loading ? 'Loading sources…' : 'Discovery needs its server connection.'}</p>${!D.loading ? '<button class="btn" data-discovery="retry">Retry connection</button>' : ''}</section>` : `
-      <section class="panel area-sch"><div class="row"><div><h2>1. Area search &amp; daily schedules</h2><p class="place">Search an area once, or schedule it to be searched every day. All scheduled searches are listed below.</p></div></div><form id="discovery-search"><div class="discovery-location">
-        <label class="field"><span class="lab">State or union territory</span><select data-discovery-field="stateCode">${states.map(s => `<option value="${s.code}" ${s.code === D.stateCode ? 'selected' : ''}>${e(s.name)}</option>`).join('')}</select></label>
-        <label class="field"><span class="lab">City or district</span><input data-discovery-field="city" value="${e(D.city)}" required minlength="2" maxlength="100" placeholder="${D.stateCode === 'DL' ? 'e.g. Delhi' : 'e.g. Hyderabad'}" autocomplete="address-level2"></label>
-        <label class="field"><span class="lab">Locality / place name</span><input data-discovery-field="locality" value="${e(D.locality)}" required minlength="2" maxlength="120" placeholder="${D.stateCode === 'DL' ? 'e.g. Mayur Vihar Phase 3' : 'e.g. Gachibowli'}" autocomplete="off"></label></div>
-        <p class="place">State + city + locality keep places with the same name separate. Use the city name in City or district; put neighbourhoods and pockets in Locality / place name.</p>
-        <div class="row area-btns"><button type="button" class="btn" data-discovery="places" ${disabled}>${ic('map-pin')} Find matching places</button><button type="submit" class="btn primary" ${disabled}>${ic('search')} Search this area now</button><button type="button" class="btn sch-resume" data-discovery="schThis" ${disabled || (D.busy || D.browserBusy ? 'disabled' : '')}>${ic('calendar-plus')} Schedule this area daily</button></div></form>
-        ${D.places.length ? `<div class="discovery-places">${D.places.map((p, i) => `<button class="btn" data-discovery="place" data-index="${i}" ${disabled}><b>${e(p.displayName?.text)}</b><small>${e(p.formattedAddress)}</small></button>`).join('')}</div>` : ''}
-        ${D.placeAddress ? `<p class="place">Selected place: ${e(D.placeAddress)}</p>` : ''}
-        ${D.catalog ? watchesHtml() : ''}
+    const when = r => String(r.listedAt || r.firstSeenAt || r.createdAt || r.lastSeenAt || '');
+    const results = D.records.filter(r => (D.kind === 'all' || r.kind === D.kind) && (D.sourceFilter === 'all' || r.sourceId === D.sourceFilter)).sort((a, b) => when(b).localeCompare(when(a)));
+    if (D.catalog) prefillArea();
+    const tab = D.dtab || 'areas';
+    const scheds = D.catalog ? schVisible() : [], active = scheds.filter(w => w.enabled).length;
+    const user = (() => {try {return window.stageApp().auth().currentUser?.email || '';} catch (err) {return '';}})();
+    const ver = D.browserVersion, extOk = D.browserReady, extOld = extOk && !wizCapable();
+    const running = D.busy || (D.browserBusy ? (D.browserNotice || 'Collecting from Facebook in Chrome…') : '') || (D.areaBusy ? D.areaNotice : '');
+    const stopBtn = D.areaBusy ? '<button class="btn" data-discovery="areasStop">' + ic('pause') + ' Pause</button>' : D.browserBusy ? `<button class="btn" data-discovery="agentStop" ${D.browserStop ? 'disabled' : ''}>${ic('pause')} ${D.browserStop ? 'Pausing…' : 'Pause'}</button>` : D.groupManaging ? '<button class="btn" data-discovery="groupStop">' + ic('pause') + ' Pause</button>' : '';
+    const now = new Date(), nine = new Date(); nine.setHours(9, 0, 0, 0); const nextRun = now < nine ? 'today 9:00 AM' : 'tomorrow 9:00 AM';
+    const tabs = [['areas', 'Areas & schedules', 'calendar-clock', active], ['groups', 'Facebook groups', 'users', D.facebookGroups.filter(g => g.membership === 'member').length], ['leads', 'Leads found', 'inbox', D.records.length], ['manual', 'Add manually', 'file-plus-2', 0], ['setup', 'Setup', 'settings', extOk && !extOld ? 0 : '!']];
+    const head = `<div class="head fl-head"><div><h1>${ic('radar')} Facebook leads</h1><p class="sub">Finds rental leads in Facebook groups and property sites for your areas, every day. Leads with a phone number go straight into Tenants, Properties or Brokers.</p></div><button class="btn primary fl-big" data-discovery="areasRun" ${!D.catalog || D.busy || D.browserBusy ? 'disabled' : ''}>${ic('refresh-cw')} Fetch new leads now</button></div>
+      <div class="fl-status">
+        <button class="fl-stat ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}" data-discovery="tab" data-tab="setup">${ic(extOk ? 'plug-zap' : 'plug')}<span><small>Chrome extension</small><b>${extOk ? (extOld ? 'Update needed · ' + e(ver) : 'Connected · ' + e(ver)) : 'Not connected'}</b></span></button>
+        <button class="fl-stat ${user ? 'ok' : 'bad'}" data-discovery="tab" data-tab="setup">${ic('user-round-check')}<span><small>Collector account</small><b>${e(user || 'Not signed in')}</b></span></button>
+        <button class="fl-stat ${active ? 'ok' : 'warn'}" data-discovery="tab" data-tab="areas">${ic('calendar-clock')}<span><small>Daily schedules</small><b>${active ? `${active} active · next ${nextRun}` : 'None active'}</b></span></button>
+        <button class="fl-stat ${D.facebookGroups.some(g => g.membership === 'member') ? 'ok' : 'warn'}" data-discovery="tab" data-tab="groups">${ic('users')}<span><small>Groups ${D.groupLocation ? 'in ' + e(D.groupLocation.locality) : ''}</small><b>${D.facebookGroups.length ? `${D.facebookGroups.filter(g => g.membership === 'member').length} joined · ${D.facebookGroups.filter(g => g.selected).length} collecting` : 'Choose an area'}</b></span></button>
+      </div>
+      ${running ? `<div class="fl-banner run"><span class="fl-spin"></span><span class="grow">${e(running)}</span>${stopBtn}</div>` : D.notice ? `<div class="fl-banner info">${ic('info')}<span class="grow">${e(D.notice)}</span></div>` : ''}
+      ${D.error ? `<div class="fl-banner bad" role="alert">${ic('alert-triangle')}<span class="grow">${e(D.error)}</span><button class="btn link" data-discovery="errClose">Dismiss</button></div>` : ''}
+      <details class="fl-how" ${D.howOpen ? 'open' : ''}><summary>${ic('help-circle')} How this works</summary><ol class="fl-steps">
+        <li><span>${ic('map-pin')}</span><b>Pick an area</b><small>State, city and locality</small></li>
+        <li><span>${ic('users')}</span><b>Join Facebook groups</b><small>Find, paste or pick groups; you choose what to join</small></li>
+        <li><span>${ic('calendar-clock')}</span><b>Schedule it daily</b><small>Runs 9:00 AM while Chrome is open</small></li>
+        <li><span>${ic('phone')}</span><b>Leads land in the desk</b><small>Only posts with a phone number; brokers flagged</small></li></ol></details>
+      <nav class="fl-tabs" role="tablist">${tabs.map(([id, t, i, n]) => `<button role="tab" aria-selected="${tab === id}" class="${tab === id ? 'on' : ''}" data-discovery="tab" data-tab="${id}">${ic(i)} ${t}${n ? ` <b class="${n === '!' ? 'alert' : ''}">${n}</b>` : ''}</button>`).join('')}</nav>`;
+    if (!D.catalog) return head + `<section class="panel"><p>${D.loading ? 'Loading…' : 'Could not reach the collector.'}</p>${!D.loading ? '<button class="btn" data-discovery="retry">' + ic('rotate-cw') + ' Retry</button>' : ''}</section>${wizardHtml()}`;
+    const avail = sources.filter(x => x.searchable ?? x.connected);
+    let body = '';
+    if (tab === 'areas') body = `<section class="panel fl-panel">
+        <h2>${ic('map-pin')} Choose an area</h2>
+        <form id="discovery-search"><div class="discovery-location">
+          <label class="field"><span class="lab">State</span><select data-discovery-field="stateCode">${states.map(st => `<option value="${st.code}" ${st.code === D.stateCode ? 'selected' : ''}>${e(st.name)}</option>`).join('')}</select></label>
+          <label class="field"><span class="lab">City</span><input data-discovery-field="city" value="${e(D.city)}" required minlength="2" maxlength="100" placeholder="e.g. Hyderabad" autocomplete="address-level2"></label>
+          <label class="field"><span class="lab">Locality</span><input data-discovery-field="locality" value="${e(D.locality)}" required minlength="2" maxlength="120" placeholder="e.g. Gachibowli" autocomplete="off"></label></div>
+          <div class="fl-srcline"><span class="lab">Search in</span>${avail.map(x => `<label class="fl-chipbtn ${D.sources.includes(x.id) ? 'on' : ''}"><input type="checkbox" class="sr" data-discovery-source="${x.id}" ${D.sources.includes(x.id) ? 'checked' : ''} ${D.busy ? 'disabled' : ''}>${D.sources.includes(x.id) ? ic('check') : ''} ${e(x.name)}</label>`).join('')}<button type="button" class="btn link" data-discovery="srcAll" data-on="${avail.every(x => D.sources.includes(x.id)) ? '0' : '1'}">${avail.every(x => D.sources.includes(x.id)) ? 'Clear all' : 'Select all'}</button></div>
+          <div class="row area-btns"><button type="button" class="btn" data-discovery="places" ${disabled}>${ic('locate')} Check place name</button><span class="grow"></span><button type="submit" class="btn fl-b-blue" ${disabled}>${ic('search')} Search once now</button><button type="button" class="btn primary" data-discovery="schThis" ${D.busy || D.browserBusy ? 'disabled' : ''}>${ic('calendar-plus')} Schedule daily</button></div></form>
+        ${D.places.length ? `<div class="discovery-places">${D.places.map((pl, i) => `<button class="btn" data-discovery="place" data-index="${i}" ${disabled}><b>${e(pl.displayName?.text)}</b><small>${e(pl.formattedAddress)}</small></button>`).join('')}</div>` : ''}
+        ${D.placeAddress ? `<p class="place">${ic('check')} Using: ${e(D.placeAddress)}</p>` : ''}
       </section>
-      <section class="panel"><div class="row"><h2>2. Select sources to search</h2><span class="grow"></span>${(() => {const avail = sources.filter(x => x.searchable ?? x.connected), all = avail.length && avail.every(x => D.sources.includes(x.id)); return `<button class="btn" data-discovery="srcAll" data-on="${all ? '0' : '1'}" ${D.busy ? 'disabled' : ''}>${all ? 'Clear all' : 'Select all'}</button>`;})()}<button class="btn" data-discovery="checkSources" ${D.busy ? 'disabled' : ''}>Check all source access</button></div><p class="place">Search collects from available public-page bots and feeds, and reports access requirements for the other selected platforms. Sources needing sign-in or permission are reported separately from empty results.</p><div class="discovery-sources">${sources.map(s => `<label class="discovery-source"><span><input type="checkbox" data-discovery-source="${s.id}" ${D.sources.includes(s.id) ? 'checked' : ''} ${!(s.searchable ?? s.connected) || D.busy ? 'disabled' : ''}> <b>${e(s.name)}</b></span><span class="tag">${s.connected ? s.method === 'public_page' ? 'Public-page bot' : 'Feed connected' : s.searchable ? 'Access check' : 'Import only'}</span><small>${e(s.access)}${s.termsUrl ? ' <a href="'+e(s.termsUrl)+'" target="_blank" rel="noopener noreferrer">Source terms</a>' : ''}</small>${D.catalog.sourceChecks?.[s.id] ? `<p class="discovery-source-status">${e(D.catalog.sourceChecks[s.id].status.replaceAll('_', ' '))} · ${e(timestamp(D.catalog.sourceChecks[s.id].checkedAt))}<small>${e(D.catalog.sourceChecks[s.id].message)}</small></p>` : ''}</label>`).join('')}</div></section>
-      <section class="panel"><h2>3. Import an authorized export</h2><p class="place">Use a JSON array or {"records": […]}, up to 100 records / 1 MB. Each row needs kind, sourceUrl, location (stateCode, city, locality), a valid mobile number in phone and contactConsent: true. Only confirm consent when the contact actually agreed to this enquiry. <a href="/examples/discovery-import.json" download>Download a sample</a>.</p>
-        <div class="fgrid"><label class="field"><span class="lab">Source of this export</span><select data-discovery-field="importSource">${sources.map(s => `<option value="${s.id}" ${D.importSource === s.id ? 'selected' : ''}>${e(s.name)}</option>`).join('')}</select></label><label class="field"><span class="lab">Permission / export reference</span><input data-discovery-field="reference" value="${e(D.reference)}" maxlength="300" placeholder="e.g. Partner licence or owned export reference"></label></div>
+      <section class="panel fl-panel">${watchesHtml()}${discoveredAreasHtml()}${D.areaNotice && !D.areaBusy ? `<p class="fl-note">${e(D.areaNotice)}</p>` : ''}</section>`;
+    else if (tab === 'groups') body = `<section class="panel fl-panel">${facebookGroupsHtml()}</section>`;
+    else if (tab === 'leads') body = D.location ? `<section class="panel fl-panel"><div class="row"><div><button class="btn link" data-discovery="leadsBack">${ic('arrow-left')} All areas</button><h2>${ic('inbox')} Leads in ${e(locationLabel(D.location))} <small class="place">· newest first</small></h2><p class="place">${D.records.length} loaded · ${D.records.filter(r => r.kind === 'property').length} homes · ${D.records.filter(r => r.kind === 'tenant').length} tenant requests${D.nextCursor ? ' · more available' : ''}. Leads with a phone number are already in the desk.</p></div><span class="grow"></span><button class="btn" data-discovery="refresh" ${disabled}>${ic('refresh-cw')} Refresh</button></div>
+        <div class="fl-filters">${[['all', 'All'], ['property', 'Homes'], ['tenant', 'Tenants']].map(([id, n]) => `<button class="fl-chipbtn ${D.kind === id ? 'on' : ''}" data-discovery="kindF" data-k="${id}">${n}</button>`).join('')}<span class="grow"></span><label class="fl-mini">Source <select class="filter" data-discovery-field="sourceFilter"><option value="all">All</option>${sources.map(x => `<option value="${x.id}" ${D.sourceFilter === x.id ? 'selected' : ''}>${e(x.name)}</option>`).join('')}</select></label><label class="fl-mini"><input type="checkbox" data-discovery-field="showImages" ${D.showImages ? 'checked' : ''}> Photos</label></div>
+        ${results.length ? `<div class="discovery-records">${results.map(recordCard).join('')}</div>` : `<div class="fl-empty">${ic('inbox')}<p>No leads here yet. Run <b>Fetch new leads now</b> or wait for the daily schedule.</p></div>`}
+        ${D.nextCursor ? `<button class="btn" data-discovery="more" ${disabled}>${ic('chevrons-down')} Load 50 more</button>` : ''}</section>${jobsHtml()}`
+      : `<section class="panel fl-panel"><h2>${ic('inbox')} Leads found</h2><p class="place">Pick an area to see what was collected there.</p><div class="fl-table">${[...new Map([...scheds.map(w => [w.location.key, w.location]), ...D.areas.map(a => [a.location.key, a.location])]).values()].map(l => `<div class="fl-trow"><b>${e(locationLabel(l))}</b><div class="fl-acts"><button class="btn fl-b-blue" data-discovery="areaOpenKey" data-key="${e(l.key)}">${ic('inbox')} See leads</button></div></div>`).join('') || '<p class="place">No areas yet. Start in Areas &amp; schedules.</p>'}</div></section>`;
+    else if (tab === 'manual') body = `<section class="panel fl-panel"><h2>${ic('clipboard-paste')} Add one post by hand</h2>${captureHtml(sources).replace('<section class="panel">', '').replace(/<\/section>$/, '')}</section>
+      <section class="panel fl-panel"><h2>${ic('file-json')} Import a file</h2><p class="place">JSON export, up to 100 records / 1 MB. Each row needs a valid phone number and the contact's consent. <a href="/examples/discovery-import.json" download>Download a sample</a>.</p>
+        <div class="fgrid"><label class="field"><span class="lab">Source</span><select data-discovery-field="importSource">${sources.map(x => `<option value="${x.id}" ${D.importSource === x.id ? 'selected' : ''}>${e(x.name)}</option>`).join('')}</select></label><label class="field"><span class="lab">Permission reference</span><input data-discovery-field="reference" value="${e(D.reference)}" maxlength="300" placeholder="e.g. partner licence"></label></div>
         <label class="discovery-check"><input type="checkbox" data-discovery-field="authorized" ${D.authorized ? 'checked' : ''}> I am authorized to collect and store this export.</label>
-        <label class="discovery-check"><input type="checkbox" data-discovery-field="media" ${D.media ? 'checked' : ''}> I have rights to store and display the included image URLs.</label>
-        <div class="row"><label class="btn">Choose JSON export<input type="file" id="discovery-file" accept="application/json,.json" class="sr" ${disabled}></label><span class="place">${D.rows ? e(D.filename) + ' · ' + D.rows.length + ' records' : 'No export selected'}</span><button class="btn primary" data-discovery="import" ${!D.rows || !D.authorized || D.reference.trim().length < 5 || D.busy ? 'disabled' : ''}>Import into review queue</button></div>
-        ${D.importResult?.errors.length ? `<ul class="discovery-warning">${D.importResult.errors.map(error => `<li>Row ${error.row}: ${e(error.message)}</li>`).join('')}</ul>` : ''}
-      </section>`}
-      ${D.catalog ? `<section class="panel"><div class="row"><h2>Facebook browser agent</h2><span class="tag">${D.browserReady ? 'Connected' : 'One-time setup needed'}${D.browserVersion ? ' · ' + e(D.browserVersion) : ''}</span><span class="grow"></span>${D.browserBusy ? `<button class="btn" data-discovery="agentStop" ${D.browserStop ? 'disabled' : ''}>${D.browserStop ? 'Pausing…' : 'Pause Facebook search'}</button>` : ''}<button class="btn" data-discovery="agentCheck" ${D.browserBusy ? 'disabled' : ''}>Check connection</button></div><p class="place">Search public posts and groups, plus the joined groups you explicitly select below. All discovered and selected groups are queued. Feeds continue until no new visible results appear. Longer scans save progress in nine-minute / 1,000-post segments; use Continue saved scan to keep working. Facebook search remains incomplete. Contact-reveal controls and member directories are excluded.</p>${!queueCapable() ? '<p role="status">Update to collector 0.4.0 for saved scan progress and the full matching-group queue. Reload the extension, then refresh staging.</p>' : ''}${D.browserNotice ? `<p role="status">${e(D.browserNotice)}</p>` : ''}<details><summary>Install or update the browser companion</summary><p>Download and extract <a href="/downloads/rentaldesk-browser-agent.zip" download>Rental Desk Browser Collector</a>. Open <b>chrome://extensions</b>, enable Developer mode, select <b>Load unpacked</b>, and choose the extracted folder. For an existing installation from D:\\Rental Desk\\browser-agent, click its Reload button. Use the Chrome profile where Facebook and this staging desk are signed in, then refresh this page.</p><p class="place">The companion manages the group memberships you request and reads rental posts you can access. It does not receive your Firebase sign-in token, cookies or passwords.</p></details></section>${facebookGroupsHtml()}` : ''}
-      ${D.catalog ? captureHtml(sources) : ''}
-      ${D.location ? `<section class="panel"><div class="row"><div><h2>Review: ${e(locationLabel(D.location))}</h2><p class="place">${D.records.length} loaded · ${D.records.filter(r => r.kind === 'property').length} properties · ${D.records.filter(r => r.kind === 'tenant').length} tenant requests${D.nextCursor ? ' · More records available' : ''}</p></div><span class="grow"></span><button class="btn" data-discovery="refresh" ${disabled}>Refresh results</button></div>
-        <div class="tools"><label>Show <select class="filter" data-discovery-field="kind">${[['all', 'Both types'], ['property', 'Properties'], ['tenant', 'Tenant requests']].map(([id, name]) => `<option value="${id}" ${D.kind === id ? 'selected' : ''}>${name}</option>`).join('')}</select></label><label>Source <select class="filter" data-discovery-field="sourceFilter"><option value="all">All sources</option>${sources.map(s => `<option value="${s.id}" ${D.sourceFilter === s.id ? 'selected' : ''}>${e(s.name)}</option>`).join('')}</select></label><label class="chk"><input type="checkbox" data-discovery-field="showImages" ${D.showImages ? 'checked' : ''}>Load source images</label></div>
-        <p class="place">Collection covers the public pages fetched, connected feeds and imported exports. Unknown listing dates remain unknown. Image URLs are stored as references; source availability may change.</p>
-        ${results.length ? `<div class="discovery-records">${results.map(recordCard).join('')}</div>` : '<div class="empty"><h3>No records to show</h3><p>Connect an authorized source or import its export for this area.</p></div>'}
-        ${D.nextCursor ? `<button class="btn" data-discovery="more" ${disabled}>Load next 50 records</button>` : ''}
-      </section>${jobsHtml()}` : ''}${wizardHtml()}`;
+        <label class="discovery-check"><input type="checkbox" data-discovery-field="media" ${D.media ? 'checked' : ''}> I have rights to store the included image links.</label>
+        <div class="row"><label class="btn">${ic('upload')} Choose file<input type="file" id="discovery-file" accept="application/json,.json" class="sr" ${disabled}></label><span class="place">${D.rows ? e(D.filename) + ' · ' + D.rows.length + ' records' : 'No file chosen'}</span><span class="grow"></span><button class="btn primary" data-discovery="import" ${!D.rows || !D.authorized || D.reference.trim().length < 5 || D.busy ? 'disabled' : ''}>${ic('upload')} Import</button></div>
+        ${D.importResult?.errors.length ? `<ul class="discovery-warning">${D.importResult.errors.map(er => `<li>Row ${er.row}: ${e(er.message)}</li>`).join('')}</ul>` : ''}</section>`;
+    else body = `<section class="panel fl-panel"><div class="row"><h2>${ic('puzzle')} Chrome extension</h2><span class="fl-pill ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}">${extOk ? (extOld ? 'Update needed' : 'Connected') : 'Not connected'}${ver ? ' · ' + e(ver) : ''}</span><span class="grow"></span><button class="btn" data-discovery="agentCheck" ${D.browserBusy ? 'disabled' : ''}>${ic('plug-zap')} Check connection</button></div>
+        <p class="place">The extension reads Facebook with your own signed-in Chrome. It never receives your passwords.</p>
+        ${extOld ? `<div class="fl-banner warn">${ic('rotate-cw')} Open <b>chrome://extensions</b>, click reload ↻ on “TrustKeyper Rental Desk browser agent”, then refresh this page.</div>` : ''}
+        <ol class="fl-list"><li>Open <b>chrome://extensions</b> and switch on <b>Developer mode</b>.</li><li>Click <b>Load unpacked</b> and choose the folder <b>RentalDesk-Facebook-Extension</b> (in Downloads › TrustKeyper-Collector-Handoff).</li><li>Use the Chrome profile where Facebook is signed in, then refresh this page.</li></ol>
+        ${D.browserNotice && !D.browserBusy ? `<p class="fl-note">${e(D.browserNotice)}</p>` : ''}</section>
+      <section class="panel fl-panel"><div class="row"><h2>${ic('user-round-check')} Collector account</h2><span class="grow"></span><button class="btn" data-act="sgout">${ic('log-out')} Switch account</button></div><p class="place">Signed in as <b>${e(user || '—')}</b>. Groups and schedules are saved under this account.</p></section>
+      <section class="panel fl-panel"><div class="row"><h2>${ic('database')} Sources</h2><span class="grow"></span><button class="btn" data-discovery="checkSources" ${disabled}>${ic('shield-check')} Check access</button></div><p class="place">Which sites can be searched. Sites that need a partner feed are reported, not scraped.</p>
+        <div class="discovery-sources">${sources.map(x => `<div class="discovery-source"><b>${e(x.name)}</b><span class="fl-pill ${x.id === 'facebook' ? (D.browserReady ? 'ok' : 'bad') : x.connected ? 'ok' : x.searchable ? 'warn' : ''}">${x.id === 'facebook' ? 'Via Chrome extension' : x.connected ? x.method === 'public_page' ? 'Public pages' : 'Feed connected' : x.searchable ? 'Needs access' : 'Import only'}</span><small>${e(x.access)}${x.termsUrl ? ' <a href="' + e(x.termsUrl) + '" target="_blank" rel="noopener noreferrer">Terms</a>' : ''}</small>${D.catalog.sourceChecks?.[x.id] ? `<small>${e(D.catalog.sourceChecks[x.id].status.replaceAll('_', ' '))} · ${e(timestamp(D.catalog.sourceChecks[x.id].checkedAt))}</small>` : ''}</div>`).join('')}</div></section>`;
+    return head + body + wizardHtml();
   }
 
   function onRender() {
@@ -963,7 +1013,7 @@
   });
 
   document.addEventListener('submit', event => {
-    if (event.target.id === 'discovery-search') { event.preventDefault(); search(); }
+    if (event.target.id === 'discovery-search') { event.preventDefault(); D.dtab = 'leads'; search(); }
   });
   document.addEventListener('input', event => {
     if (event.target.dataset.sch && D.sch) {D.sch[event.target.dataset.sch] = event.target.value; return;}
@@ -1006,7 +1056,7 @@
     if (target.dataset.discoverySource) {
       const selected = new Set(D.sources);
       if (target.checked) selected.add(target.dataset.discoverySource); else selected.delete(target.dataset.discoverySource);
-      D.sources = [...selected]; return;
+      D.sources = [...selected]; redraw(); return;
     }
     const field = target.dataset.discoveryField;
     if (!field) return;
@@ -1026,6 +1076,13 @@
     case 'groupContinue': task('Continuing saved scan…', async () => {if (!D.location) return; await loadFacebookGroups(D.location); const groups = await saveFacebookGroupSelection(D.location); void collectInBrowser(D.location, groups, {backfill: true});}); break;
     case 'groupDiscover': manageFacebookGroups('discoverGroups'); break;
     case 'schOpen': schOpen(); break;
+    case 'tab': D.dtab = button.dataset.tab; redraw(); window.scrollTo({top: 0}); if (D.dtab === 'groups') ensureGroups(); break;
+    case 'errClose': D.error = ''; redraw(); break;
+    case 'leadsBack': D.location = null; D.records = []; D.jobs = []; D.nextCursor = null; redraw(); break;
+    case 'grpFilter': D.groupFilter = button.dataset.f; redraw(); break;
+    case 'kindF': D.kind = button.dataset.k; redraw(); break;
+    case 'schArea': {const a = D.areas.find(x => x.location.key === button.dataset.key); if (a) {schOpen(a.location.locality); D.sch.stateCode = a.location.stateCode; D.sch.city = a.location.city; D.sch.sources = new Set(a.sources); redraw();} break;}
+    case 'areaOpenKey': {const l = [...schVisible().map(w => w.location), ...D.areas.map(a => a.location)].find(x => x.key === button.dataset.key); const a = D.areas.find(x => x.location.key === button.dataset.key), w = schVisible().find(x => x.location.key === button.dataset.key); if (l) {D.dtab = 'leads'; D.stateCode = l.stateCode; D.city = l.city; D.locality = l.locality; D.sources = [...(a?.sources || w?.sources || D.sources)]; search(false);} break;}
     case 'schThis': {
       if (String(D.city || '').trim().length < 2 || String(D.locality || '').trim().length < 2) {D.watchNotice = 'Type the city and locality above first.'; redraw(); break;}
       schOpen(D.locality.trim()); D.sch.stateCode = D.stateCode || 'TS'; D.sch.city = D.city.trim(); redraw(); break;
@@ -1106,14 +1163,14 @@
     case 'areasStop': D.areaStop = true; D.browserStop = true; D.areaNotice = 'Pausing after the current source batch. Portal jobs already queued will continue.'; redraw(); break;
     case 'areaOpen': {
       const area = D.areas.find(a=>a.location.key===button.dataset.key);
-      if (area) {D.stateCode=area.location.stateCode;D.city=area.location.city;D.locality=area.location.locality;D.sources=[...area.sources];search(false);}
+      if (area) {D.dtab='leads';D.stateCode=area.location.stateCode;D.city=area.location.city;D.locality=area.location.locality;D.sources=[...area.sources];search(false);}
       break;
     }
     case 'watchRun': runDailyWatches(); break;
     case 'watchToggle': {const watch = D.watches.find(w => w.id === button.dataset.id); if (watch) saveWatch(watch); break;}
     case 'watchOpen': {
       const watch = D.watches.find(w => w.id === button.dataset.id);
-      if (watch) {D.stateCode = watch.location.stateCode; D.city = watch.location.city; D.locality = watch.location.locality; D.sources = watch.sources; search(false);}
+      if (watch) {D.dtab = 'leads'; D.stateCode = watch.location.stateCode; D.city = watch.location.city; D.locality = watch.location.locality; D.sources = watch.sources; search(false);}
       break;
     }
     case 'places': findPlaces(); break;

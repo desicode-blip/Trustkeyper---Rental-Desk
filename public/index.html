@@ -662,8 +662,8 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-firestore-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-storage-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
-<link rel="stylesheet" href="/discovery.css?v=141">
-<script src="/discovery.js?v=141"></script>
+<link rel="stylesheet" href="/discovery.css?v=145">
+<script src="/discovery.js?v=145"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
@@ -969,7 +969,7 @@ function render(force){
  else if(S.view==='today')m.innerHTML=todayView(c);
  else if(S.view==='profile')m.innerHTML=profileView();
  else if(S.view==='admin'&&FB.admin&&!S.viewAs)m.innerHTML=adminView();
- else if(S.view==='discovery'&&FB.admin&&!S.viewAs)m.innerHTML=collectorGate()||collectorBar()+window.AreaDiscovery.view();
+ else if(S.view==='discovery'&&FB.admin&&!S.viewAs)m.innerHTML=collectorGate()||window.AreaDiscovery.view();
  else m.innerHTML=listView(c);
  if(S.viewAs||billBanner())m.insertAdjacentHTML('afterbegin',viewAsBar()+billBanner());
  renderLayer();
