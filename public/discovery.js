@@ -225,6 +225,59 @@
     } catch (err) {W.error = err.message; for (const r of rows) if (r.cat === 'waiting') Object.assign(r, {cat: 'failed', reason: err.message, fix: 'retry'});}
     finally {D.groupReport.running = false; D.groupReport.done = rows.length; W.step = 'done'; W.stop = false; D.busy = ''; redraw();}
   }
+
+  // ---- Bulk: assign many joined groups to areas, schedule each area daily, then collect ----
+  async function bulkAssign(plan, opts = {}) {
+    if (D.busy || D.browserBusy) throw new Error('Another task is running');
+    const B = D.bulk = {at: Date.now(), running: true, areas: plan.map(a => ({label: a.locality + ', ' + (a.city || 'Hyderabad'), total: a.groups.length, read: 0, joined: 0, pending: 0, notJoined: 0, failed: 0, reasons: {}, status: 'waiting', num: ''})), note: ''};
+    const cache = new Map(); D.dtab = 'areas';
+    try {
+      const all = [...new Map(plan.flatMap(a => a.groups).map(g => [g.url, g])).values()];
+      const first = await call({action: 'resolve', location: {stateCode: plan[0].stateCode || 'TS', city: plan[0].city || 'Hyderabad', locality: plan[0].locality}});
+      for (let i = 0; i < all.length; i += 3) {
+        if (D.bulkStop) break;
+        D.busy = `Reading Facebook groups ${Math.min(i + 3, all.length)} of ${all.length}…`; redraw();
+        const batch = all.slice(i, i + 3);
+        try {
+          const r = (await agentRequest('inspectGroups', first.location, 150000, {groups: batch})).result || {};
+          for (const g of r.groups || []) cache.set(g.url, g);
+          if (r.batchId) await agentRequest('ackDiscovery', first.location, 15000, {batchId: r.batchId}).catch(() => {});
+          if ((r.groups || []).some(g => ['login_required', 'access_blocked'].includes(g.status) || ['login_required', 'access_blocked'].includes(g.membership))) {B.note = 'Facebook asked you to sign in or passed a security check. Sign in to Facebook in Chrome, then run this again.'; break;}
+        } catch (err) {for (const g of batch) cache.set(g.url, {...g, status: 'unavailable', membership: 'unknown', message: err.message});}
+      }
+      await schMeta();
+      for (const [k, a] of plan.entries()) {
+        const row = B.areas[k]; row.status = 'saving'; D.busy = `Saving groups and schedule for ${row.label}…`; redraw();
+        try {
+          const {location} = await call({action: 'resolve', location: {stateCode: a.stateCode || 'TS', city: a.city || 'Hyderabad', locality: a.locality}});
+          const seen = a.groups.map(g => cache.get(g.url)).filter(Boolean);
+          for (const g of seen) {const o = groupOutcome(g); row.read++; if (o.cat === 'joined') row.joined++; else if (o.cat === 'pending') row.pending++; else if (o.cat === 'needJoin') row.notJoined++; else {row.failed++; row.reasons[o.reason] = (row.reasons[o.reason] || 0) + 1;}}
+          row.read = seen.length;
+          let groups = (await call({action: 'facebookGroups', location})).groups || [];
+          if (seen.length) groups = (await call({action: 'observeFacebookGroups', location, groups: seen})).groups;
+          const want = new Set([...groups.filter(g => g.selected).map(g => g.url), ...seen.filter(g => ['member', 'pending'].includes(g.membership)).map(g => g.url)]);
+          groups = (await call({action: 'selectFacebookGroups', location, urls: [...want].filter(u => groups.some(g => g.url === u))})).groups;
+          const old = D.watches.find(w => w.location?.key === location.key);
+          const sources = [...new Set([...(old?.sources || []), 'facebook'])];
+          D.watches = (await call({action: 'saveDailyWatch', location, sources, enabled: true})).watches;
+          await rememberArea(location, sources).catch(() => {});
+          const w = D.watches.find(x => x.location?.key === location.key), M = SCH.meta;
+          if (w) {if (M.deleted[w.id]) {delete M.deleted[w.id]; delete M.nums[w.id];} if (!M.nums[w.id]) M.nums[w.id] = M.next++; row.num = M.nums[w.id];}
+          row.selected = groups.filter(g => g.selected).length; row.status = 'done';
+        } catch (err) {row.status = 'error'; row.error = err.message;}
+        redraw();
+      }
+      await schSave();
+    } finally {B.running = false; D.busy = ''; redraw();}
+    if (opts.collect && !D.bulkStop) runDailyWatches();
+    return B;
+  }
+  function bulkHtml() {
+    const B = D.bulk; if (!B) return '';
+    return `<section class="panel fl-panel"><div class="row"><h2>${ic('layers')} Your group list, area by area</h2><span class="grow"></span>${B.running ? '<button class="btn" data-discovery="bulkStop">' + ic('pause') + ' Pause</button>' : '<button class="btn link" data-discovery="bulkClose">Hide</button>'}</div>
+      <p class="place">Groups from your sheet, sorted into areas by their names. City-wide groups go to “Hyderabad”. Each area is saved as a daily schedule and collected with the same rules as automatic groups.</p>${B.note ? `<div class="fl-banner warn">${ic('alert-triangle')} ${e(B.note)}</div>` : ''}
+      <div class="fl-table">${B.areas.map(a => `<div class="fl-trow"><div><b>${a.num ? '#' + a.num + ' ' : ''}${e(a.label)}</b><small>${a.total} groups · ${a.read} read · <span class="fl-ok">${a.joined} joined</span>${a.pending ? ' · ' + a.pending + ' waiting approval' : ''}${a.notJoined ? ' · ' + a.notJoined + ' not joined' : ''}${a.failed ? ' · ' + a.failed + ' could not read (' + Object.entries(a.reasons).map(([k, v]) => e(k) + ' ×' + v).join(', ') + ')' : ''}${a.selected != null ? ' · ' + a.selected + ' collecting' : ''}</small>${a.error ? `<small class="fl-warn-t">${e(a.error)}</small>` : ''}</div><span class="fl-pill ${a.status === 'done' ? 'ok' : a.status === 'error' ? 'bad' : 'info'}">${a.status === 'done' ? ic('calendar-check') + ' Scheduled' : a.status === 'error' ? 'Error' : a.status === 'saving' ? 'Saving…' : 'Waiting'}</span></div>`).join('')}</div></section>`;
+  }
   function ensureGroups() {
     const area = String(D.city || '').trim().length > 1 && String(D.locality || '').trim().length > 1;
     if (!area || D.busy) return;
@@ -957,7 +1010,7 @@
     if (!D.catalog) return head + `<section class="panel"><p>${D.loading ? 'Loading…' : 'Could not reach the collector.'}</p>${!D.loading ? '<button class="btn" data-discovery="retry">' + ic('rotate-cw') + ' Retry</button>' : ''}</section>${wizardHtml()}`;
     const avail = sources.filter(x => x.searchable ?? x.connected);
     let body = '';
-    if (tab === 'areas') body = `<section class="panel fl-panel">
+    if (tab === 'areas') body = bulkHtml() + `<section class="panel fl-panel">
         <h2>${ic('map-pin')} Choose an area</h2>
         <form id="discovery-search"><div class="discovery-location">
           <label class="field"><span class="lab">State</span><select data-discovery-field="stateCode">${states.map(st => `<option value="${st.code}" ${st.code === D.stateCode ? 'selected' : ''}>${e(st.name)}</option>`).join('')}</select></label>
@@ -1067,7 +1120,7 @@
   });
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-discovery]');
-    if (!button || D.busy && !['agentStop', 'groupStop', 'areasStop', 'groupAdd', 'wizStop', 'wizBackdrop', 'wizClose', 'schClose'].includes(button.dataset.discovery)) return;
+    if (!button || D.busy && !['agentStop', 'groupStop', 'areasStop', 'groupAdd', 'wizStop', 'wizBackdrop', 'wizClose', 'schClose', 'bulkStop'].includes(button.dataset.discovery)) return;
     switch (button.dataset.discovery) {
     case 'retry': D.error = ''; loadCatalog(); break;
     case 'agentCheck': agentRequest('ping', undefined, 2000).then(response => {D.browserReady = true; D.browserVersion = response.version || D.browserVersion; D.browserNotice = 'Browser agent connected. Facebook will be included in your next area search.'; redraw();}).catch(error => {D.browserReady = false; D.browserNotice = error.message; redraw();}); break;
@@ -1078,6 +1131,8 @@
     case 'schOpen': schOpen(); break;
     case 'tab': D.dtab = button.dataset.tab; redraw(); window.scrollTo({top: 0}); if (D.dtab === 'groups') ensureGroups(); break;
     case 'errClose': D.error = ''; redraw(); break;
+    case 'bulkStop': D.bulkStop = true; break;
+    case 'bulkClose': D.bulk = null; redraw(); break;
     case 'leadsBack': D.location = null; D.records = []; D.jobs = []; D.nextCursor = null; redraw(); break;
     case 'grpFilter': D.groupFilter = button.dataset.f; redraw(); break;
     case 'kindF': D.kind = button.dataset.k; redraw(); break;
@@ -1199,5 +1254,5 @@
     }
   });
 
-  window.AreaDiscovery = {view, onRender, state: () => ({busy: D.busy, browserBusy: D.browserBusy, browserNotice: D.browserNotice, queued: D.groupAddQueued})};
+  window.AreaDiscovery = {view, onRender, bulkAssign: (plan, opts) => {bulkAssign(plan, opts).catch(err => {D.error = err.message; redraw();}); return 'started';}, state: () => ({bulk: D.bulk, busy: D.busy, browserBusy: D.browserBusy, browserNotice: D.browserNotice, queued: D.groupAddQueued})};
 })();
