@@ -388,7 +388,8 @@
   }
   function prefillArea() {
     if (D.prefilled || D.city || D.locality || !D.watches.length) return;
-    const w = schVisible().find(x => x.enabled) || schVisible()[0]; if (!w) return;
+    const list = schVisible(), city = list.find(x => x.enabled && normArea(x.location.locality) === normArea(x.location.city));
+    const w = city || list.find(x => x.enabled) || list[0]; if (!w) return;
     D.prefilled = true; D.stateCode = w.location.stateCode; D.city = w.location.city; D.locality = w.location.locality; D.sources = [...w.sources];
   }
   function wizardHtml() {
@@ -953,7 +954,8 @@
     const known = ['member', 'pending', 'not_joined', 'unknown'], mb = g => g.membership || 'unknown', match = (g, k) => k === 'all' || (k === 'other' ? !known.includes(mb(g)) : mb(g) === k);
     const cnt = k => G.filter(g => match(g, k)).length;
     const shown = G.map((g, i) => [g, i]).filter(([g]) => match(g, f));
-    return `<div class="fl-area-ctx">${ic('map-pin')} Groups for <b>${e(D.groupLocation ? locationLabel(D.groupLocation) : (D.locality ? D.locality + ', ' + D.city : 'no area chosen'))}</b> <button class="btn link" data-discovery="tab" data-tab="areas">Change area</button></div>
+    const lists = schVisible(), curKey = D.groupLocation?.key, M = SCH.meta || {nums: {}};
+    return `<div class="fl-area-ctx">${ic('layers')} Group list: ${lists.map(w => `<button class="fl-chipbtn ${w.location.key === curKey ? 'on' : ''}" data-discovery="grpList" data-key="${e(w.location.key)}">#${M.nums[w.id] || ''} ${e(normArea(w.location.locality) === normArea(w.location.city) ? w.location.city + ' (whole city)' : w.location.locality)}</button>`).join('')}<span class="place">· groups are saved per list and kept until you remove them</span></div>
       ${!groupCapable() ? `<div class="fl-banner warn">${ic('plug')} Connect the Chrome extension first. <button class="btn link" data-discovery="tab" data-tab="setup">How to set it up</button></div>` : ''}
       <div class="fl-cards2">
         <div class="fl-card"><div class="fl-card-ic blue">${ic('search')}</div><div><h3>Find and join groups</h3><p class="place">Tell us keywords or a few groups you like. We find matching groups; you tick the ones to join.</p><button class="btn primary" data-discovery="groupDiscoverJoin" ${disabled}>${ic('sparkles')} Find groups</button></div></div>
@@ -1242,6 +1244,7 @@
     case 'bulkStop': D.bulkStop = true; break;
     case 'bulkClose': D.bulk = null; redraw(); break;
     case 'leadsBack': D.location = null; D.records = []; D.jobs = []; D.nextCursor = null; redraw(); break;
+    case 'grpList': {const w = schVisible().find(x => x.location.key === button.dataset.key); if (w) {D.stateCode = w.location.stateCode; D.city = w.location.city; D.locality = w.location.locality; D.groupLocation = null; D.facebookGroups = []; redraw(); ensureGroups();} break;}
     case 'grpFilter': D.groupFilter = button.dataset.f; redraw(); break;
     case 'kindF': D.kind = button.dataset.k; redraw(); break;
     case 'schArea': {const a = D.areas.find(x => x.location.key === button.dataset.key); if (a) {schOpen(a.location.locality); D.sch.stateCode = a.location.stateCode; D.sch.city = a.location.city; D.sch.sources = new Set(a.sources); redraw();} break;}
