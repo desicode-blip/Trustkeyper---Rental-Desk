@@ -298,6 +298,7 @@
   function fsInit() {
     if (D.fsInit || typeof fdb === 'undefined') return; D.fsInit = true;
     window.fbSettings = {...FS_DEF};
+    fdb.doc('config/fbAutoRun').onSnapshot(d => {D.autoRun = d.exists ? d.data() : null; redraw();}, () => {});
     fdb.doc('config/fbSettings').onSnapshot(d => {D.fs = {...FS_DEF, ...(d.exists ? d.data() : {})}; window.fbSettings = D.fs; redraw();}, () => {});
     setInterval(autoTick, 5 * 60000); setTimeout(autoTick, 60000);
   }
@@ -312,11 +313,13 @@
     try {await fdb.doc('config/fbAutoRun').set({at: Date.now(), by: FB.user?.email || ''});} catch (err) {return;}
     D.autoNote = 'Auto-run started ' + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'});
     if (!D.catalog) await loadCatalog();
+    let failed = '';
     for (const w of schVisible().filter(x => x.enabled && x.sources.includes('facebook'))) {
       if (D.busy || D.browserBusy) break;
-      try {const groups = (await call({action: 'facebookGroups', location: w.location})).groups.filter(g => g.selected).map(g => ({url: g.url, name: g.name})); await collectInBrowser(w.location, groups, {backfill: queueCapable()});} catch (err) {D.autoNote = 'Auto-run: ' + err.message;}
+      try {const groups = (await call({action: 'facebookGroups', location: w.location})).groups.filter(g => g.selected).map(g => ({url: g.url, name: g.name})); D.browserNotice = ''; await collectInBrowser(w.location, groups, {backfill: queueCapable()}); if (/^Facebook browser collection:/.test(D.browserNotice || '')) failed = failed || D.browserNotice.replace(/^Facebook browser collection:\s*/, '');} catch (err) {failed = failed || err.message; D.autoNote = 'Auto-run: ' + err.message;}
     }
-    D.autoNote = 'Last auto-run finished ' + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'}); redraw();
+    try {await fdb.doc('config/fbAutoRun').set({doneAt: Date.now(), ok: !failed, error: failed ? String(failed).slice(0, 200) : ''}, {merge: true});} catch (err) {}
+    D.autoNote = (failed ? 'Last auto-run had a problem ' : 'Last auto-run finished ') + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'}); redraw();
   }
 
   function brokerLearnHtml() {
@@ -329,6 +332,21 @@
       <div class="gr-bar"><i style="width:${pct}%"></i></div><p class="place">${pct}% of the 4-month learning period done</p>
       <div class="fl-status" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="fl-stat ok">${ic('file-text')}<span><small>Posts saved</small><b>${B.total ?? '…'}</b></span></div><div class="fl-stat warn">${ic('briefcase')}<span><small>Confirmed brokers</small><b>${c.broker}</b></span></div><div class="fl-stat ok">${ic('user-check')}<span><small>Confirmed owners / tenants</small><b>${c.original}</b></span></div></div>
       <div class="row"><label class="fl-mini"><input type="checkbox" data-discovery="blPreview" ${S.blPreview ? 'checked' : ''}> Preview tags now (admins only${ready ? '' : '; needs 30 of each label first'})</label><span class="grow"></span><button class="btn" data-discovery="blRetrain">${ic('refresh-cw')} Update counts</button></div></section>`;
+  }
+
+  // Today's 9:00 AM run: did it happen (or was it caught up), or was it missed?
+  function todayRun(list) {
+    const now = new Date(), nine = new Date(); nine.setHours(9, 0, 0, 0);
+    const t = x => new Date(x).toLocaleTimeString('en-IN', {hour: 'numeric', minute: '2-digit'});
+    const isToday = x => x && new Date(x).toDateString() === now.toDateString();
+    const on = list.filter(w => w.enabled); if (!on.length) return {tone: 'warn', text: 'None active'};
+    if (now < nine) return {tone: 'ok', text: `${on.length} active · next today 9:00 AM`};
+    const ran = on.map(w => w.lastRun?.startedAt).filter(isToday).sort().pop();
+    const A = D.autoRun || {};
+    if (ran || (isToday(A.doneAt) && A.ok)) return {tone: 'ok', text: `${on.length} active · ran today ${t(ran || A.doneAt)} · next tomorrow 9:00 AM`, ranToday: true};
+    if (isToday(A.doneAt) && !A.ok) return {tone: 'bad', text: `Missed 9:00 AM · catch-up failed at ${t(A.doneAt)}`, missed: true, failed: A.error || ''};
+    if (isToday(A.at) && D.browserBusy) return {tone: 'warn', text: `Missed 9:00 AM · catching up since ${t(A.at)}`, missed: true};
+    return {tone: 'warn', text: `Missed 9:00 AM · ${(D.fs || FS_DEF).autoOn ? 'catches up while this tab is open' : 'auto-run is off'}`, missed: true};
   }
   function rulesHtml() {
     const F = D.fs || FS_DEF;
@@ -987,7 +1005,7 @@
       ${D.watchNotice ? `<p role="status">${e(D.watchNotice)}</p>` : ''}
       ${list.length ? `<div class="sch-list">${list.map(w => `<div class="sch-item ${w.enabled ? '' : 'off'}">
         <span class="sch-num">#${M.nums[w.id] || '–'}</span>
-        <div class="sch-main"><div class="row"><b>${e(locationLabel(w.location))}</b><span class="sch-tag ${w.enabled ? 'on' : 'off'}">${w.enabled ? ic('clock') + ' Daily · 9:00 AM' : ic('pause') + ' Paused'}</span></div>
+        <div class="sch-main"><div class="row"><b>${e(locationLabel(w.location))}</b><span class="sch-tag ${w.enabled ? 'on' : 'off'}">${w.enabled ? ic('clock') + ' Daily · 9:00 AM' : ic('pause') + ' Paused'}</span>${w.enabled && new Date().getHours() >= 9 && !(w.lastRun?.startedAt && new Date(w.lastRun.startedAt).toDateString() === new Date().toDateString()) && !(D.autoRun?.ok && D.autoRun?.doneAt && new Date(D.autoRun.doneAt).toDateString() === new Date().toDateString()) ? `<span class="sch-tag missed">${ic('calendar-x')} Missed today</span>` : ''}</div>
           <p class="place">${w.sources.map(label).map(e).join(' · ')}</p>
           ${w.lastRun ? `<p class="place">Last run ${e(timestamp(w.lastRun.startedAt))} · ${e(status(w.lastRun.status))}${w.sources.includes('facebook') && w.lastRun.finishedAt ? ` · ${w.lastRun.created || 0} new, ${w.lastRun.updated || 0} refreshed` : ''}</p>` : '<p class="place">Waiting for its first run.</p>'}</div>
         <div class="sch-acts"><button class="btn sch-view" data-discovery="watchOpen" data-id="${e(w.id)}" ${disabled}>${ic('eye')} View area</button><button class="btn ${w.enabled ? 'sch-pause' : 'sch-resume'}" data-discovery="watchToggle" data-id="${e(w.id)}" ${disabled}>${w.enabled ? ic('pause') + ' Pause' : ic('play') + ' Resume'}</button><button class="btn sch-del ${D.schDelArm === w.id ? 'armed' : ''}" data-discovery="schDelete" data-id="${e(w.id)}" ${disabled}>${ic('trash-2')} ${D.schDelArm === w.id ? 'Confirm delete' : 'Delete'}</button></div>
@@ -1075,13 +1093,13 @@
     const ver = D.browserVersion, extOk = D.browserReady, extOld = extOk && !wizCapable();
     const running = D.busy || (D.browserBusy ? (D.browserNotice || 'Collecting from Facebook in Chrome…') : '') || (D.areaBusy ? D.areaNotice : '');
     const stopBtn = D.areaBusy ? '<button class="btn" data-discovery="areasStop">' + ic('pause') + ' Pause</button>' : D.browserBusy ? `<button class="btn" data-discovery="agentStop" ${D.browserStop ? 'disabled' : ''}>${ic('pause')} ${D.browserStop ? 'Pausing…' : 'Pause'}</button>` : D.groupManaging ? '<button class="btn" data-discovery="groupStop">' + ic('pause') + ' Pause</button>' : '';
-    const now = new Date(), nine = new Date(); nine.setHours(9, 0, 0, 0); const nextRun = now < nine ? 'today 9:00 AM' : 'tomorrow 9:00 AM';
+    const TR = todayRun(scheds);
     const tabs = [['areas', 'Areas & schedules', 'calendar-clock', active], ['groups', 'Facebook groups', 'users', D.facebookGroups.filter(g => g.membership === 'member').length], ['leads', 'Leads found', 'inbox', D.records.length], ['manual', 'Add manually', 'file-plus-2', 0], ['setup', 'Setup', 'settings', extOk && !extOld ? 0 : '!']];
     const head = `<div class="head fl-head"><div><h1>${ic('radar')} Facebook leads</h1><p class="sub">Finds rental leads in Facebook groups and property sites for your areas, every day. Leads with a phone number go straight into Tenants, Properties or Brokers.</p></div><button class="btn primary fl-big" data-discovery="areasRun" ${!D.catalog || D.busy || D.browserBusy ? 'disabled' : ''}>${ic('refresh-cw')} Fetch new leads now</button></div>
       <div class="fl-status">
         <button class="fl-stat ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}" data-discovery="tab" data-tab="setup">${ic(extOk ? 'plug-zap' : 'plug')}<span><small>Chrome extension</small><b>${extOk ? (extOld ? 'Update needed · ' + e(ver) : 'Connected · ' + e(ver)) : 'Not connected'}</b></span></button>
         <button class="fl-stat ${user ? 'ok' : 'bad'}" data-discovery="tab" data-tab="setup">${ic('user-round-check')}<span><small>Collector account</small><b>${e(user || 'Not signed in')}</b></span></button>
-        <button class="fl-stat ${active ? 'ok' : 'warn'}" data-discovery="tab" data-tab="areas">${ic('calendar-clock')}<span><small>Daily schedules</small><b>${active ? `${active} active · next ${nextRun}` : 'None active'}</b></span></button>
+        <button class="fl-stat ${TR.tone}" data-discovery="tab" data-tab="areas" title="${e(TR.failed || '')}">${ic(TR.missed ? 'calendar-x' : 'calendar-clock')}<span><small>Daily schedules</small><b>${e(TR.text)}</b></span></button>
         <button class="fl-stat ${D.facebookGroups.some(g => g.membership === 'member') ? 'ok' : 'warn'}" data-discovery="tab" data-tab="groups">${ic('users')}<span><small>Groups ${D.groupLocation ? 'in ' + e(D.groupLocation.locality) : ''}</small><b>${D.facebookGroups.length ? `${D.facebookGroups.filter(g => g.membership === 'member').length} joined · ${D.facebookGroups.filter(g => g.selected).length} collecting` : 'Choose an area'}</b></span></button>
       </div>
       ${running ? `<div class="fl-banner run"><span class="fl-spin"></span><span class="grow">${e(running)}</span>${stopBtn}</div>` : D.notice ? `<div class="fl-banner info">${ic('info')}<span class="grow">${e(D.notice)}</span></div>` : ''}
@@ -1107,7 +1125,7 @@
         ${D.places.length ? `<div class="discovery-places">${D.places.map((pl, i) => `<button class="btn" data-discovery="place" data-index="${i}" ${disabled}><b>${e(pl.displayName?.text)}</b><small>${e(pl.formattedAddress)}</small></button>`).join('')}</div>` : ''}
         ${D.placeAddress ? `<p class="place">${ic('check')} Using: ${e(D.placeAddress)}</p>` : ''}
       </section>
-      <section class="panel fl-panel">${(() => {const F = D.fs || FS_DEF; return `<p class="fl-note">${ic('sliders-horizontal')} ${F.maxAgeOn ? 'Only leads from the last ' + e(F.maxAgeDays) + ' days are added' : 'Leads of any age are added'} · ${F.autoOn ? 'auto-run every ' + e(F.autoHours) + ' h while this tab is open' : 'auto-run off'} · <button class="btn link" data-discovery="tab" data-tab="setup">Change</button></p>`;})()}${watchesHtml()}${discoveredAreasHtml()}${D.areaNotice && !D.areaBusy ? `<p class="fl-note">${e(D.areaNotice)}</p>` : ''}</section>`;
+      <section class="panel fl-panel">${(() => {const R = todayRun(schVisible()); return R.missed ? `<div class="fl-banner ${R.tone === 'bad' ? 'bad' : 'warn'}">${ic('calendar-x')}<span class="grow"><b>${e(R.text)}.</b> ${R.tone === 'bad' ? 'Reason: ' + e(R.failed || 'unknown') + '. ' : ''}The laptop or this tab was not open at 9:00 AM. Posts from the missed hours are still in the groups and are read on the next run (up to the ${e((D.fs || FS_DEF).maxAgeDays)}-day limit).</span><button class="btn" data-discovery="watchRun" ${D.busy || D.browserBusy ? 'disabled' : ''}>${ic('play')} Run now</button></div>` : '';})()}${(() => {const F = D.fs || FS_DEF; return `<p class="fl-note">${ic('sliders-horizontal')} ${F.maxAgeOn ? 'Only leads from the last ' + e(F.maxAgeDays) + ' days are added' : 'Leads of any age are added'} · ${F.autoOn ? 'auto-run every ' + e(F.autoHours) + ' h while this tab is open' : 'auto-run off'} · <button class="btn link" data-discovery="tab" data-tab="setup">Change</button></p>`;})()}${watchesHtml()}${discoveredAreasHtml()}${D.areaNotice && !D.areaBusy ? `<p class="fl-note">${e(D.areaNotice)}</p>` : ''}</section>`;
     else if (tab === 'groups') body = `<section class="panel fl-panel">${facebookGroupsHtml()}</section>`;
     else if (tab === 'leads') body = D.location ? `<section class="panel fl-panel"><div class="row"><div><button class="btn link" data-discovery="leadsBack">${ic('arrow-left')} All areas</button><h2>${ic('inbox')} Leads in ${e(locationLabel(D.location))} <small class="place">· newest first</small></h2><p class="place">${D.records.length} loaded · ${D.records.filter(r => r.kind === 'property').length} homes · ${D.records.filter(r => r.kind === 'tenant').length} tenant requests${D.nextCursor ? ' · more available' : ''}. Leads with a phone number are already in the desk.</p></div><span class="grow"></span><button class="btn" data-discovery="refresh" ${disabled}>${ic('refresh-cw')} Refresh</button></div>
         <div class="fl-filters">${[['all', 'All'], ['property', 'Homes'], ['tenant', 'Tenants']].map(([id, n]) => `<button class="fl-chipbtn ${D.kind === id ? 'on' : ''}" data-discovery="kindF" data-k="${id}">${n}</button>`).join('')}<span class="grow"></span><label class="fl-mini">Source <select class="filter" data-discovery-field="sourceFilter"><option value="all">All</option>${sources.map(x => `<option value="${x.id}" ${D.sourceFilter === x.id ? 'selected' : ''}>${e(x.name)}</option>`).join('')}</select></label><label class="fl-mini"><input type="checkbox" data-discovery-field="showImages" ${D.showImages ? 'checked' : ''}> Photos</label></div>
