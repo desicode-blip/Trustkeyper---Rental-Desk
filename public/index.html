@@ -665,7 +665,7 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-storage-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
 <link rel="stylesheet" href="/discovery.css?v=160">
-<script src="/discovery.js?v=161"></script>
+<script src="/discovery.js?v=162"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
@@ -717,7 +717,7 @@ function onboardScreen(user,prof){const st={name:prof.name||user.displayName||''
    if(!st.name){er.hidden=false;er.textContent='Type your name.';return;}if(!st.lang){er.hidden=false;er.textContent='Pick a language.';return;}
    st.areas=(document.getElementById('oareas')?.value||'');const data={name:st.name,phone:st.phone,lang:st.lang,workAreas:splitAreas(st.areas),email:user.email?String(user.email).toLowerCase():(user.phoneNumber||''),updatedAt:new Date().toISOString(),...(prof.joinedAt?{}:{joinedAt:new Date().toISOString()})};
    try{await fdb.doc('profiles/'+data.email).set(data,{merge:true});S.profile={...prof,...data};gateScreen('');startDesk(user);}catch(e){er.hidden=false;er.textContent='Could not save. Check your internet and try again.';}};};draw();}
-function startDesk(user){if(ADMINS.includes(String(user.email||'').toLowerCase()))setTimeout(()=>{try{window.stageApp&&window.stageApp();}catch(e){}},3000);const email=user.email?String(user.email).toLowerCase():(user.phoneNumber||'');FB.user=user;FB.admin=ADMINS.includes(email);gateScreen('');if(FB.admin&&!location.hash.slice(1))S.view='admin';
+function startDesk(user){if(ADMINS.includes(String(user.email||'').toLowerCase()))setTimeout(()=>{try{window.stageApp&&window.stageApp();}catch(e){}try{window.AreaDiscovery?.inboxInit?.();}catch(e){}},3000);const email=user.email?String(user.email).toLowerCase():(user.phoneNumber||'');FB.user=user;FB.admin=ADMINS.includes(email);gateScreen('');if(FB.admin&&!location.hash.slice(1))S.view='admin';
  const rf=document.querySelector('.railfoot');if(rf&&!document.getElementById('whoami')){const w=document.createElement('div');w.id='whoami';w.innerHTML=`<button class="btn link" data-nav="profile">${icon('circle-user-round')}<span>${esc(S.profile?.name||email)}</span></button>`;rf.after(w);}
  if(typeof render==='function'&&S.loaded)render(true);gateOpen();}
 firebase.auth().onAuthStateChanged(async user=>{
