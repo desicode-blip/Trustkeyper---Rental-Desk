@@ -2,6 +2,15 @@
 
 Baseline: Ajay's handoff build of the *Rental Desk Browser Collector* (`TrustKeyper-Collector-Handoff-2026-11-28`), which only allowed the collector's staging site (`trustkeyper-rental-staging.web.app`).
 
+## 0.4.7 — 2 Dec 2026
+
+**No more "Extension context invalidated" after an update.**
+- The errors came from desk tabs opened *before* the extension was reloaded: those tabs keep running the old `bridge.js`, which throws when it tries to reach the reloaded extension (versions before 0.4.4 throw; 0.4.4+ only answer "updated").
+- `background.js` `onInstalled`: after every install/update, the new `bridge.js` is injected into desk tabs that are already open.
+- `bridge.js`: remembers its own version so a stale copy stays silent when a newer one runs in the same context.
+- Desk (`discovery.js`): when a newer bridge announces itself, or an old one reports `EXTENSION_RELOADED`, the desk refreshes itself once it is idle (never mid-collection).
+- Tested: Setup → *Apply extension update* moved 0.4.6 → 0.4.7 with both desk tabs reconnecting on their own.
+
 ## 0.4.6 — 2 Dec 2026
 
 **Fresh posts only (7 days).**

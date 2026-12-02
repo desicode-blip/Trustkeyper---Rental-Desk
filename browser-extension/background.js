@@ -295,3 +295,12 @@ async function manageGroups(message, sender = {tab: {id: 0}}) {
     return {groups: [...observations.values()], requiresAction: keepOpen, ...(keepOpen ? {tabId: tab.id} : {})};
   } finally {if (tab && !keepOpen) await chrome.tabs.remove(tab.id).catch(() => {}); groupBusy = false;}
 }
+
+// After an install or update, desk tabs that were already open still run the old bridge, which throws
+// "Extension context invalidated". Put the new bridge into those tabs; the desk then sees the new version and refreshes itself.
+chrome.runtime.onInstalled.addListener(async () => {
+  try {
+    const tabs = await chrome.tabs.query({url: rentalDeskConfig.deskOrigins.map(o => o + '/*')});
+    for (const t of tabs) await chrome.scripting.executeScript({target: {tabId: t.id}, files: ['config.js', 'bridge.js']}).catch(() => {});
+  } catch (e) {}
+});

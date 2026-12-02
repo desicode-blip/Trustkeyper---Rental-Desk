@@ -19,12 +19,16 @@
   const agentChannel = 'rentaldesk-browser-agent-v1', agentRequests = new Map();
   window.addEventListener('message', event => {
     if (event.source !== window || event.origin !== location.origin || event.data?.channel !== agentChannel) return;
-    if (event.data.direction === 'ready') {D.browserReady = true; D.browserVersion = event.data.version || ''; redraw(); return;}
+    if (event.data.direction === 'ready') {
+      const v = event.data.version || '';
+      // The extension was updated while this tab was open: the old bridge is still in the page. Refresh once when idle.
+      if (D.browserVersion && v && v !== D.browserVersion) {D.extStale = true; const go = () => (D.busy || D.browserBusy || D.bulk?.running) ? setTimeout(go, 5000) : location.reload(); setTimeout(go, 1500);}
+      D.browserReady = true; D.browserVersion = v; redraw(); return;}
     if (event.data.direction !== 'response') return;
     const pending = agentRequests.get(event.data.id);
     if (!pending) return;
     clearTimeout(pending.timer); agentRequests.delete(event.data.id);
-    if (event.data.error && /EXTENSION_RELOADED|context invalidated/i.test(event.data.error)) {D.extStale = true; D.browserReady = false; redraw(); pending.reject(new Error('The Chrome extension was updated. Refresh this page to reconnect.')); return;}
+    if (event.data.error && /EXTENSION_RELOADED|context invalidated/i.test(event.data.error)) {D.extStale = true; D.browserReady = false; redraw(); {const go = () => (D.busy || D.browserBusy || D.bulk?.running) ? setTimeout(go, 5000) : location.reload(); setTimeout(go, 3000);} pending.reject(new Error('The Chrome extension was updated. Refresh this page to reconnect.')); return;}
     if (event.data.error) pending.reject(new Error(event.data.error)); else pending.resolve(event.data);
   });
   function agentRequest(action, location, timeout = 90000, options = {}) {
