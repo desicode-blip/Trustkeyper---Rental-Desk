@@ -1746,7 +1746,7 @@ document.addEventListener('click',async e=>{
   const ways=[m.wa&&'WhatsApp',m.sms&&'text message',m.em&&'email'].filter(Boolean).join(', ');
   try{await afterShare(t,o,ways,to);}catch(e){}
   S.modal={...S.modal,sending:false,page:'sent',copied};renderLayer();return;}
- if(act==='twmore'){S.twAllOpen=!S.twAllOpen;render(true);return;}
+ if(act==='twmore'){S.twAll=!S.twAll;render(true);return;}
  if(act==='twf'){S.twFilter=b.dataset.k;render(true);return;}
  if(act==='pflang'){if(await saveProfile({lang:b.dataset.lang})){location.reload();}return;}
  if(act==='pfsave'){const nm=(document.getElementById('pfname')?.value||'').trim(),ph=(document.getElementById('pfphone')?.value||'').trim();if(!nm){toast('Type your name.');return;}if(await saveProfile({name:nm,phone:ph,workAreas:splitAreas(document.getElementById('pfareas')?.value)}))toast('Saved.');render(true);return;}
