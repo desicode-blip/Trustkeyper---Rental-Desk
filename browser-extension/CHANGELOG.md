@@ -2,6 +2,12 @@
 
 Baseline: Ajay's handoff build of the *Rental Desk Browser Collector* (`TrustKeyper-Collector-Handoff-2026-11-28`), which only allowed the collector's staging site (`trustkeyper-rental-staging.web.app`).
 
+## 0.4.5 — 2 Dec 2026
+
+**Per-search keywords for lead collection** (desk *Searches* tab).
+- `background.js` `collect`: if the desk sends `keywords` (≤10, 3–80 chars), each one is added as an extra public Facebook post search (`public_post_search`, `publicOnly`) for a new session. Saved sessions keep their original routes.
+- `ping` reports the `post_keywords` feature. Version 0.4.5.
+
 ## 0.4.4 — 30 Nov 2026
 
 **bridge.js**

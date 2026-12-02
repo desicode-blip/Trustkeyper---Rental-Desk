@@ -144,6 +144,8 @@ async function handle(message, sender) {
     if (message.action === 'collect') {
       if (session && (session.owner !== sender.tab.id || session.key !== stateKey)) throw new Error('Another staging tab has a browser collection in progress.');
       const plan = rentalDeskPlan.create(message.location), chosen = validGroups(message.groups || []);
+      // Search-specific keywords (desk 'Searches'): each becomes an extra public post search.
+      for (const kw of (Array.isArray(message.keywords) ? message.keywords : []).map(k => String(k || '').replace(/\s+/g, ' ').trim()).filter(k => k.length >= 3 && k.length <= 80).slice(0, 10)) plan.routes.push({url: 'https://www.facebook.com/search/posts/?q=' + encodeURIComponent(kw), type: 'public_post_search', mode: 'posts', publicOnly: true, name: 'Keyword: ' + kw});
       let saved = session || await rentalDeskQueue.get(stateKey);
       // A fresh scan must first deliver any batch whose server acknowledgement was lost.
       if (saved && (message.restart === true || message.daily === true) && !saved.outbox) {await closeSession(saved); saved = null;}
@@ -188,7 +190,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!deskOrigins.has(origin)) return false;
   // Lets the desk apply an updated extension from disk without opening chrome://extensions.
   if (message.action === 'reloadAgent') {respond({result: {reloading: true}}); setTimeout(() => chrome.runtime.reload(), 300); return false;}
-  if (message.action === 'ping') {respond({ready: true, version: rentalDeskConfig.version, features: ['broad_search', 'batches', 'group_membership', 'saved_queue', 'group_keywords']}); return false;}
+  if (message.action === 'ping') {respond({ready: true, version: rentalDeskConfig.version, features: ['broad_search', 'batches', 'group_membership', 'saved_queue', 'group_keywords', 'post_keywords']}); return false;}
   if (['collect', 'continue', 'ack', 'pause', 'discoverGroups', 'ackDiscovery'].includes(message.action) && !/^[a-f0-9]{32}$/.test(message.scope || '')) {
     respond({error: 'Refresh the staging page to activate the acknowledged queue protocol before collecting.'}); return false;
   }
