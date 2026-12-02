@@ -1161,6 +1161,7 @@
     return c;
   }
   function searchesHtml() {
+    if (!SCH.meta) schMeta();
     const list = schVisible(), M = SCH.meta || {nums: {}}, sug = schSuggestions(), dis = D.busy || D.browserBusy ? 'disabled' : '';
     const other = w => w.sources.filter(x => x !== 'facebook').map(label);
     const R = todayRun(list), F = D.fs || FS_DEF;
