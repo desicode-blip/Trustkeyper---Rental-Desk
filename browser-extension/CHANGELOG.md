@@ -2,6 +2,13 @@
 
 Baseline: Ajay's handoff build of the *Rental Desk Browser Collector* (`TrustKeyper-Collector-Handoff-2026-11-28`), which only allowed the collector's staging site (`trustkeyper-rental-staging.web.app`).
 
+## 0.4.6 — 2 Dec 2026
+
+**Fresh posts only (7 days).**
+- `extract.js`: when a post has no machine-readable `<time datetime>`, the post time is read from Facebook's short labels ("5h", "2d", "3w", "Yesterday at…", "28 November", "Nov 20") and stored as `listedAt`.
+- `background.js`: each batch drops posts whose `listedAt` is older than `maxAgeDays` (default 7, sent by the desk, 1–60). Posts with no readable date are kept and checked again by the desk. Batches report `staleSkipped`.
+- `bridge.js` forwards `maxAgeDays`. `ping` reports `fresh_days`. Version 0.4.6.
+
 ## 0.4.5 — 2 Dec 2026
 
 **Per-search keywords for lead collection** (desk *Searches* tab).

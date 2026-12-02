@@ -35,7 +35,7 @@ flowchart LR
    - records the **locality** each post mentions (Kondapur, Gachibowli, Financial District…) in `config/fbPostAreas`, keyed by post URL hash;
    - saves the **post wording** for broker learning in `fbPostSignals/{postKey}` (phone numbers masked, group, photo count, phone hash).
 5. **Store.** The desk sends the batch to the collector (`captureBrowser`). The collector drops posts outside the area, ambiguous posts and posts without a usable mobile number, and stores the rest as records.
-6. **Import into the desk.** `deskAutoImport` takes Telangana/Hyderabad records with a valid `^[6-9]\d{9}$` phone that are not rejected or rented, newest first, skipping anything older than the **lead age rule** (default 4 days, `config/fbSettings`). Each becomes a Tenant or Property lead; brokers are flagged by keywords or by one phone posting several homes. The lead keeps the original post link (`sourceUrl`, shown as "Facebook ↗").
+6. **Import into the desk.** `deskAutoImport` takes Telangana/Hyderabad records with a valid `^[6-9]\d{9}$` phone that are not rejected or rented, newest first, skipping anything older than the **lead age rule** (default 7 days, `config/fbSettings`). Each becomes a Tenant or Property lead; brokers are flagged by keywords or by one phone posting several homes. The lead keeps the original post link (`sourceUrl`, shown as "Facebook ↗").
 7. **Area entitlement.** The lead's locality comes from the record, else from the note taken in step 4, else from the society name. Team members with area limits only see leads in their areas; admins see all.
 
 ## 2. Groups are joined per city, filtered per area

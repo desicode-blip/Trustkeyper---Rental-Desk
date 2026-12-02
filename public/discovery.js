@@ -42,7 +42,7 @@
     try {
       do {
         const kwW = D.watches.find(x => x.location?.key === location.key), kws = options.keywords || (kwW ? searchMeta(kwW.id).keywords : null) || [];
-        const {result} = await agentRequest(sessionId ? 'continue' : 'collect', location, 90000, {sessionId, groups, daily: options.daily === true, keywords: kws});
+        const {result} = await agentRequest(sessionId ? 'continue' : 'collect', location, 90000, {sessionId, groups, daily: options.daily === true, keywords: kws, maxAgeDays: (D.fs || FS_DEF).maxAgeOn ? Number((D.fs || FS_DEF).maxAgeDays) || 7 : 60});
         try {window.deskNotePostAreas?.(result.posts || []);} catch (err) {}
         sessionId = result.sessionId; done = result.done !== false; stopReason = result.stopReason || ''; batches++;
         if (result.groupObservations?.length) {
@@ -295,7 +295,7 @@
   }
 
   // ---- Collection rules + zero-token auto-run timer (runs only while this desk tab is open) ----
-  const FS_DEF = {maxAgeOn: true, maxAgeDays: 4, autoOn: true, autoHours: 3};
+  const FS_DEF = {maxAgeOn: true, maxAgeDays: 7, autoOn: true, autoHours: 3};
   function fsInit() {
     if (D.fsInit || typeof fdb === 'undefined') return; D.fsInit = true;
     window.fbSettings = {...FS_DEF};
@@ -352,7 +352,7 @@
   function rulesHtml() {
     const F = D.fs || FS_DEF;
     return `<section class="panel fl-panel"><h2>${ic('sliders-horizontal')} Collection rules</h2>
-      <div class="fl-rule"><label class="fl-switch"><input type="checkbox" data-fs="maxAgeOn" ${F.maxAgeOn ? 'checked' : ''}><span></span></label><div><b>Only add recent leads</b><small>Skip posts older than the number of days below. Newest leads are always added first.</small></div><label class="fl-num"><input type="number" min="1" max="60" data-fs="maxAgeDays" value="${e(F.maxAgeDays)}" ${F.maxAgeOn ? '' : 'disabled'}> days</label></div>
+      <div class="fl-rule"><label class="fl-switch"><input type="checkbox" data-fs="maxAgeOn" ${F.maxAgeOn ? 'checked' : ''}><span></span></label><div><b>Only fresh leads</b><small>The Chrome extension drops posts made more than this many days before the day they are collected; the desk applies the same rule when importing. Newest first.</small></div><label class="fl-num"><input type="number" min="1" max="60" data-fs="maxAgeDays" value="${e(F.maxAgeDays)}" ${F.maxAgeOn ? '' : 'disabled'}> days</label></div>
       <div class="fl-rule"><label class="fl-switch"><input type="checkbox" data-fs="autoOn" ${F.autoOn ? 'checked' : ''}><span></span></label><div><b>Auto-run while this tab is open</b><small>Collects all active schedules again every few hours. Free: runs in your Chrome, no AI credits. Skips 8:45–10:00 AM so the 9:00 AM daily run is not repeated.</small></div><label class="fl-num">every <input type="number" min="1" max="24" data-fs="autoHours" value="${e(F.autoHours)}" ${F.autoOn ? '' : 'disabled'}> h</label></div>
       ${D.autoNote ? `<p class="fl-note">${ic('clock')} ${e(D.autoNote)}</p>` : ''}</section>`;
   }

@@ -68,7 +68,24 @@ function rentalDeskExtract({mode, publicOnly = false, includePrivate = false, al
     seen.add(permalink.href);
     const images = [...root.querySelectorAll('img[src]')].filter(img => {try {return shown(img) && img.width >= 120 && /\.fbcdn\.net$/.test(new URL(img.src).hostname);} catch {return false;}}).slice(0, 5).map(img => img.src);
     const rawDate = root.querySelector('time[datetime]')?.getAttribute('datetime');
-    const listedAt = rawDate && /^\d{4}-\d{2}-\d{2}(?:T.*(?:Z|[+-]\d{2}:\d{2}))?$/.test(rawDate) ? rawDate : null;
+    let listedAt = rawDate && /^\d{4}-\d{2}-\d{2}(?:T.*(?:Z|[+-]\d{2}:\d{2}))?$/.test(rawDate) ? rawDate : null;
+    // Facebook usually shows the post time as short text ("5h", "2d", "Yesterday at 4:10 PM", "28 November"). Turn it into a date.
+    if (!listedAt) {
+      const now = new Date(), MON = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+      const labels = [...root.querySelectorAll('a[href], span[aria-label], abbr')].slice(0, 40).map(x => (x.getAttribute('aria-label') || x.textContent || '').trim()).filter(t => t && t.length <= 40);
+      for (const t0 of labels) {
+        const t = t0.toLowerCase().replace(/\s+/g, ' ');
+        let d = null, m;
+        if (/^(just now|now)$/.test(t)) d = now;
+        else if ((m = t.match(/^(\d{1,2})\s?(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|y|yr|yrs|year|years)( ago)?$/))) {
+          const n = +m[1], u = m[2][0], ms = {m: 60e3, h: 36e5, d: 864e5, w: 6048e5, y: 31536e6}[u];
+          d = new Date(now - n * ms);
+        } else if (/^yesterday/.test(t)) d = new Date(now - 864e5);
+        else if ((m = t.match(/^(\d{1,2}) ([a-z]{3})[a-z]*(?: (\d{4}))?/)) && MON.includes(m[2])) d = new Date(+(m[3] || now.getFullYear()), MON.indexOf(m[2]), +m[1], 12);
+        else if ((m = t.match(/^([a-z]{3})[a-z]* (\d{1,2})(?:,? (\d{4}))?/)) && MON.includes(m[1])) d = new Date(+(m[3] || now.getFullYear()), MON.indexOf(m[1]), +m[2], 12);
+        if (d && !isNaN(d)) {if (d > now) d.setFullYear(d.getFullYear() - 1); listedAt = d.toISOString(); break;}
+      }
+    }
     posts.push({sourceUrl: permalink.href, text: text.slice(0, 5000), sourceImageReferences: images, listedAt,
       ...(groupPath ? {groupUrl: 'https://www.facebook.com' + groupPath.replace(/\/$/, '') + '/', groupName: clean(groupLink?.innerText).slice(0, 160)} : {}),
       ...(publicOnly ? {visibility: 'public', contextUrl: location.href} : {})});

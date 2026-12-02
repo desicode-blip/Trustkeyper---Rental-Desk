@@ -108,8 +108,12 @@ async function runBatch(s) {
   const limited = Date.now() - s.startedAt >= rentalDeskPlan.limits.milliseconds || s.segmentPosts >= rentalDeskPlan.limits.segmentPosts;
   const exhausted = Boolean(!s.current && !s.queue.length && !s.pending.length);
   const done = exhausted || !s.pending.length && (limited || Boolean(s.stopped || s.ownerGone)), resumable = done && !exhausted;
+  // Freshness rule: keep only posts made within the last maxAgeDays (default 7). Posts whose date cannot be read are kept; the desk checks them again.
+  const cutoff = Date.now() - (Number(s.maxAgeDays) || 7) * 864e5, before = posts.length;
+  for (let i = posts.length - 1; i >= 0; i--) {const t = Date.parse(posts[i]?.listedAt || ''); if (t && t < cutoff) posts.splice(i, 1);}
+  s.staleSkipped = (s.staleSkipped || 0) + before - posts.length;
   const result = {posts, observedAt: posts[0]?.capturedAt || new Date().toISOString(), coverage: [...s.coverage, ...(s.current ? [s.current.coverage] : [])],
-    sessionId: s.id, batchId: crypto.randomUUID(), done, resumable,
+    sessionId: s.id, batchId: crypto.randomUUID(), done, resumable, staleSkipped: s.staleSkipped || 0,
     progress: {groupsDiscovered: s.groups.size, routesChecked: s.routesChecked, routesRemaining: s.queue.length + (s.current ? 1 : 0), postsRead: s.totalPosts},
     groupObservations: [...s.groupObservations.values()].slice(0, 100), partial: true, stopReason: s.stopped || (s.ownerGone ? 'owner_closed' : limited ? 'segment_limit' : exhausted ? 'visible_search_finished' : 'batch'), limits: rentalDeskPlan.limits};
   // Replay the same batch until the authenticated dashboard confirms ingestion.
@@ -178,6 +182,7 @@ async function handle(message, sender) {
         session.queue.push(...plan.routes);
         for (const group of plan.seeds) addGroup(session, group);
       }
+      session.maxAgeDays = Math.min(60, Math.max(1, Number(message.maxAgeDays) || 7));
       await rentalDeskQueue.put(session);
     } else if (!session || session.id !== message.sessionId || session.owner !== sender.tab.id) throw new Error('The browser search session expired. Search again to continue with deduplication.');
     const s = session;
@@ -190,7 +195,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!deskOrigins.has(origin)) return false;
   // Lets the desk apply an updated extension from disk without opening chrome://extensions.
   if (message.action === 'reloadAgent') {respond({result: {reloading: true}}); setTimeout(() => chrome.runtime.reload(), 300); return false;}
-  if (message.action === 'ping') {respond({ready: true, version: rentalDeskConfig.version, features: ['broad_search', 'batches', 'group_membership', 'saved_queue', 'group_keywords', 'post_keywords']}); return false;}
+  if (message.action === 'ping') {respond({ready: true, version: rentalDeskConfig.version, features: ['broad_search', 'batches', 'group_membership', 'saved_queue', 'group_keywords', 'post_keywords', 'fresh_days']}); return false;}
   if (['collect', 'continue', 'ack', 'pause', 'discoverGroups', 'ackDiscovery'].includes(message.action) && !/^[a-f0-9]{32}$/.test(message.scope || '')) {
     respond({error: 'Refresh the staging page to activate the acknowledged queue protocol before collecting.'}); return false;
   }
