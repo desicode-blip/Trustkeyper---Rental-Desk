@@ -665,7 +665,7 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-storage-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
 <link rel="stylesheet" href="/discovery.css?v=160">
-<script src="/discovery.js?v=166"></script>
+<script src="/discovery.js?v=167"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
@@ -953,8 +953,8 @@ function navHtml(c){return [['today',"Today's work",'sun'],['matches','Matches',
 function moreCards(){const m=document.querySelector('#main [data-more]');const rows=S.pageRows||[];if(!m||S.limit>=rows.length)return;const from=S.limit;S.limit=Math.min(rows.length,S.limit+20);const html=rows.slice(from,S.limit).map((l,i)=>(from+i===S.sentFrom?sentDivider(rows.length-S.sentFrom):'')+card(l,{queue:S.tab==='incomplete',serial:from+i+1})).join('');const box=m.previousElementSibling;box.insertAdjacentHTML('beforeend',html);fixIcons();if(S.limit>=rows.length)m.remove();else watchMore();}
 let MOREOBS=null;function watchMore(){const m=document.querySelector('#main [data-more]');if(MOREOBS)MOREOBS.disconnect();if(!m)return;MOREOBS=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting))(window.requestIdleCallback||setTimeout)(moreCards);},{rootMargin:'1500px'});MOREOBS.observe(m);}
 /* Keep the page still when something is pressed: remember where the pressed control (or the card in view) sits, and put it back there after any redraw. */
-function anchorSel(el){if(!el)return null;const a=['data-sortkey','data-onlyclosed','data-act','data-chip','data-val','data-id','data-lead','data-pid','data-i','data-tab','data-mtab','data-vtact','data-side','data-step'].filter(k=>el.hasAttribute(k)).map(k=>`[${k}="${CSS.escape(el.getAttribute(k))}"]`).join('');return a||null;}
-function takeAnchor(){const now=Date.now();if(S.anchor&&now-S.anchor.t<2000){const el=document.querySelector(S.anchor.sel);if(el)return {sel:S.anchor.sel,top:S.anchor.top};}
+function anchorSel(el){if(!el)return null;const a=['data-sortkey','data-onlyclosed','data-act','data-discovery','data-chip','data-val','data-id','data-key','data-v','data-on','data-area','data-lead','data-pid','data-i','data-tab','data-mtab','data-vtact','data-side','data-step'].filter(k=>el.hasAttribute(k)).map(k=>`[${k}="${CSS.escape(el.getAttribute(k))}"]`).join('');return a||null;}
+function takeAnchor(){const now=Date.now();if(S.anchor&&now-S.anchor.t<(S.view==='discovery'?15000:2000)){const el=document.querySelector(S.anchor.sel);if(el)return {sel:S.anchor.sel,top:S.anchor.top};}
  const cards=[...document.querySelectorAll('#main [data-card]')];const c=cards.find(x=>x.getBoundingClientRect().bottom>80);if(!c)return null;return {sel:`[data-card="${CSS.escape(c.dataset.card)}"]`,top:c.getBoundingClientRect().top};}
 function putAnchor(a){if(!a)return;const el=document.querySelector(a.sel);if(!el)return;const d=el.getBoundingClientRect().top-a.top;if(Math.abs(d)>1)window.scrollBy(0,d);}
 document.addEventListener('pointerdown',e=>{const el=e.target.closest('label.onlyclosed')?.querySelector('input')||e.target.closest('button,[data-chip],[data-act],label.pill,input[type=checkbox],input[type=radio]');if(!el||!document.getElementById('main')?.contains(el))return;const sel=anchorSel(el.closest('[data-act],[data-chip],[data-tab],[data-mtab],[data-vtact],[data-step],[data-onlyclosed],[data-sortkey]')||el);if(sel)S.anchor={sel,top:(document.querySelector(sel)||el).getBoundingClientRect().top,t:Date.now()};},true);
@@ -966,6 +966,8 @@ function render(force){
  document.getElementById('nav').innerHTML=[['today',"Today's work",'sun'],['matches','Matches','list-checks'],['tenants','Tenants','users'],['properties','Properties','building-2'],['brokers','Brokers','briefcase'],['followups','Follow-ups','calendar'],['helpers','Help & feedback','message-square-heart'],['profile','Profile','circle-user-round'],['discovery','Facebook leads','radar'],['admin','Admin','shield-check']].filter(([id])=>!['admin','discovery'].includes(id)||FB.admin).map(([id,label,ic])=>`<button data-nav="${id}" ${S.view===id?'aria-current="page"':''}>${icon(ic)}${label}${c.counts[id]?`<b>${c.counts[id]}</b>`:''}</button>`).join('');
  const m=document.getElementById('main');
  const y=window.scrollY;const anc=takeAnchor();
+ /* Keep the page as tall as it was while the new content is put in, so the browser never pulls the scroll position up; released a moment later. */
+ if(S.loaded&&m.offsetHeight){m.style.minHeight=m.offsetHeight+'px';clearTimeout(S.mhT);const rel=()=>{if(window.AreaDiscovery?.state?.().busy&&S.view==='discovery'){S.mhT=setTimeout(rel,1500);return;}m.style.minHeight='';};S.mhT=setTimeout(rel,2500);}
  if(!S.loaded){m.innerHTML='<p class="loading">Loading your desk…</p>';}
  else if(S.view==='helpers')m.innerHTML=helpersView(c);
  else if(S.view==='today')m.innerHTML=todayView(c);

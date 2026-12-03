@@ -1361,7 +1361,7 @@
     case 'srchRun': runOneSearch(button.dataset.id); break;
     case 'schWhole': D.sch.whole = button.dataset.v === '1'; redraw(); break;
     case 'grpListOpen': {const w = schVisible().find(x => x.location.key === button.dataset.key); if (w) {D.dtab = 'groups'; D.stateCode = w.location.stateCode; D.city = w.location.city; D.locality = w.location.locality; D.groupLocation = null; D.facebookGroups = []; redraw(); ensureGroups();} break;}
-    case 'tab': D.dtab = button.dataset.tab; redraw(); window.scrollTo({top: 0}); if (D.dtab === 'groups') ensureGroups(); break;
+    case 'tab': D.dtab = button.dataset.tab; redraw(); if (D.dtab === 'groups') ensureGroups(); break;
     case 'errClose': D.error = ''; redraw(); break;
     case 'inboxConnect': inboxConnect(false); break;
     case 'inboxAgain': inboxConnect(true); break;
