@@ -2059,16 +2059,27 @@ const AREA_GEO={'financial district':[17.4155,78.3389],'gachibowli':[17.4401,78.
 const geoOf=a=>AREA_GEO[String(a||'').toLowerCase().trim()]||null;
 const kmBetween=(p,q)=>{const r=Math.PI/180,x=(q[1]-p[1])*r*Math.cos((p[0]+q[0])*r/2),y=(q[0]-p[0])*r;return Math.sqrt(x*x+y*y)*6371;};
 const hashPick=(id,n)=>{let h=0;for(const c of String(id))h=(h*31+c.charCodeAt(0))>>>0;return h%n;};
+/* Hybrid routing (Aman, 3 Dec): every area lead goes to the NEAREST area person - one person sees everything,
+   two split the city, more people shrink each one's radius. Exact area holders are distance 0; a tie (<0.5 km) gives two people.
+   No-area leads go to at most two people (spread by lead). If nobody has called within ROUTE_IDLE_H hours of the lead
+   being given out, the next person is added, and so on. */
+const ROUTE_IDLE_H=48;
 function routeLead(l){const own=l.kind==='owner',key=own?'propAreas':'tenAreas',sheet=l.source==='Excel reference'||l.sheetRow!=null;
- const lim=Object.entries(S.access||{}).filter(([e,a])=>a.limited&&(!sheet||a.sheet)).map(([e,a])=>[e.toLowerCase(),a]);
- const k=leadAreaKeys(l);if(!lim.length)return [];
- if(!k.length)return lim.map(([e])=>e).sort();
- let h=lim.filter(([e,a])=>(a[key]||[]).some(x=>k.includes(x)));
- if(!h.length){const pts=k.map(geoOf).filter(Boolean);if(!pts.length)return lim.map(([e])=>e).sort();
-  const d=lim.map(([e,a])=>{const ds=(a[key]||[]).map(geoOf).filter(Boolean).flatMap(g=>pts.map(p=>kmBetween(g,p)));return [e,ds.length?Math.min(...ds):Infinity];}).filter(x=>x[1]<Infinity).sort((a,b)=>a[1]-b[1]);
-  if(!d.length)return lim.map(([e])=>e).sort();return d.filter(x=>x[1]-d[0][1]<0.5).slice(0,2).map(x=>x[0]).sort();}
- const es=h.map(([e])=>e).sort();const callers=es.filter(e=>(l.calledBy||[]).map(x=>String(x).toLowerCase()).includes(e));
- if(callers.length)return callers.slice(0,2);return [es[hashPick(l.id,es.length)]];}
+ const lim=Object.entries(S.access||{}).filter(([e,a])=>a.limited&&(!sheet||a.sheet)).map(([e,a])=>[e.toLowerCase(),a]).sort((x,y)=>x[0]<y[0]?-1:1);
+ if(!lim.length)return [];if(lim.length===1)return [lim[0][0]];
+ const k=leadAreaKeys(l),pts=k.map(geoOf).filter(Boolean);let order,base;
+ if(k.length&&(pts.length||lim.some(([e,a])=>(a[key]||[]).some(x=>k.includes(x))))){
+  const d=lim.map(([e,a])=>{const exact=(a[key]||[]).some(x=>k.includes(x));const ds=exact?[0]:(a[key]||[]).map(geoOf).filter(Boolean).flatMap(g=>pts.map(p=>kmBetween(g,p)));return [e,ds.length?Math.min(...ds):Infinity];});
+  const h=hashPick(l.id,1e6);d.sort((x,y)=>x[1]-y[1]||hashPick(x[0]+l.id,1e6)-hashPick(y[0]+l.id,1e6)||h);
+  order=d.map(x=>x[0]);base=d.filter(x=>x[1]-d[0][1]<0.5).length>1?2:1;
+ }else{order=lim.map(([e])=>e).sort((x,y)=>hashPick(x+l.id,1e6)-hashPick(y+l.id,1e6));base=Math.min(2,order.length);}
+ const at=Date.parse(l.routeAt||'')||0,called=(l.callHistory||[]).some(c=>Date.parse(c.at)>=at);
+ const extra=at&&!called&&l.status!=='closed'?Math.floor((Date.now()-at)/(ROUTE_IDLE_H*3600e3)):0;
+ const out=order.slice(0,Math.min(order.length,base+extra));
+ const callers=(l.calledBy||[]).map(x=>String(x).toLowerCase()).filter(e=>order.includes(e));
+ /* a caller whose own (nearest) area it is keeps it */
+ if(callers.length&&k.length&&callers.includes(order[0]))return [order[0]];
+ return out;}
 function viewersOfOld(l){return Object.entries(S.access||{}).filter(([e,a])=>seesLeadOld(a,l)).map(([e])=>e.toLowerCase()).sort();}
 function viewersOf(l){if(!S.routeV2)return viewersOfOld(l);const full=Object.entries(S.access||{}).filter(([e,a])=>!a.limited).map(([e])=>e.toLowerCase());const r=routeLead(l);const moved=Object.keys(l.movedFor||{}).filter(e=>!r.includes(e));return [...new Set([...full,...r,...moved])].sort();}
 function movedForOf(l){const r=routeLead(l),out={...(l.movedFor||{})};for(const e of Object.keys(out))if(r.includes(e))delete out[e];
@@ -2076,7 +2087,7 @@ function movedForOf(l){const r=routeLead(l),out={...(l.movedFor||{})};for(const 
  for(const e of (l.calledBy||[]).map(x=>String(x).toLowerCase()))if(lim.has(e)&&!r.includes(e)&&(l.viewers||[]).includes(e)&&!out[e])out[e]=new Date().toISOString();return out;}
 async function reconcileViewers(){if(!FB.admin||!S.loaded||!S.access||S.reconciling)return;S.reconciling=true;try{
  let b=fdb.batch(),n=0;const tv=new Map();const flush=async()=>{if(n%400===0&&n){await b.commit();b=fdb.batch();}};
- for(const l of (S.allLeads||S.leads)){const mf=S.routeV2?movedForOf(l):(l.movedFor||{});if(JSON.stringify(mf)!==JSON.stringify(l.movedFor||{})){l.movedFor=mf;b.update(fdb.doc('leads/'+docKey(l.id)),{movedFor:mf});n++;await flush();}const v=viewersOf(l);if(l.kind==='tenant')tv.set(l.id,v);if(JSON.stringify([...(l.viewers||[])].sort())===JSON.stringify(v)&&Array.isArray(l.viewers))continue;b.update(fdb.doc('leads/'+docKey(l.id)),{viewers:v});n++;await flush();}
+ for(const l of (S.allLeads||S.leads)){if(S.routeV2){const ak=leadAreaKeys(l).join('|');if(!l.routeAt||l.routeKey!==ak){l.routeAt=new Date().toISOString();l.routeKey=ak;b.update(fdb.doc('leads/'+docKey(l.id)),{routeAt:l.routeAt,routeKey:ak});n++;await flush();}}const mf=S.routeV2?movedForOf(l):(l.movedFor||{});if(JSON.stringify(mf)!==JSON.stringify(l.movedFor||{})){l.movedFor=mf;b.update(fdb.doc('leads/'+docKey(l.id)),{movedFor:mf});n++;await flush();}const v=viewersOf(l);if(l.kind==='tenant')tv.set(l.id,v);if(JSON.stringify([...(l.viewers||[])].sort())===JSON.stringify(v)&&Array.isArray(l.viewers))continue;b.update(fdb.doc('leads/'+docKey(l.id)),{viewers:v});n++;await flush();}
  for(const x of [...(S.visits||[]).map(v=>['visits',v]),...(S.replies||[]).map(r=>['replies',r])]){const v=tv.get(x[1].tid)||[];if(JSON.stringify([...(x[1].viewers||[])].sort())===JSON.stringify(v)&&Array.isArray(x[1].viewers))continue;b.update(fdb.doc(x[0]+'/'+x[1].id),{viewers:v});n++;await flush();}
  if(n%400)await b.commit();if(n)dbg('viewers updated',n);}catch(e){dbg('viewers error',String(e).slice(0,200));}finally{S.reconciling=false;}}
 function queueReconcile(){if(!FB.admin)return;clearTimeout(S._rcT);S._rcT=setTimeout(reconcileViewers,4000);}
