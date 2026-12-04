@@ -666,6 +666,8 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
 <link rel="stylesheet" href="/discovery.css?v=161">
 <script src="/discovery.js?v=168"></script>
+<link rel="stylesheet" href="/quick.css?v=1">
+<script src="/quick.js?v=2"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
@@ -729,7 +731,7 @@ firebase.auth().onAuthStateChanged(async user=>{
  if(!ok){await firebase.auth().signOut();AUTH.mode='in';signInScreen(noAccessMsg(email),'bad');return;}
  S.myAccess=acc;
  let prof={};try{const d=await fdb.doc('profiles/'+email).get();prof=d.exists?d.data():{};}catch(e){}
- S.profile=prof;
+ S.profile=prof;try{if(!localStorage.getItem("rd-ui")&&prof&&prof.ui)S.ui=prof.ui;}catch(e){}
  if(!prof.name||!prof.lang){onboardScreen(user,prof);return;}
  FB.user=user;FB.admin=ADMINS.includes(email);
  if(!FB.admin&&acc&&needsBilling(acc)&&billStatus(acc).k==='overdue'){await autopayTick();if(billStatus(S.myAccess).k==='overdue'){S.modal={type:'pay',gate:true,plan:acc.plan||'monthly',method:'upi'};drawPayGate();return;}}
@@ -840,7 +842,7 @@ function leadWorksets(leads,now){const workLeads=leads.filter(l=>leadStage(l)!==
 
 /* ===== Desk state ===== */
 const S={sort:'newest',kindFilter:'all',leads:[],byId:new Map(),loaded:false,view:location.hash.replace('#','')||'today',tab:'incomplete',query:'',source:'all',contact:'all',drafts:{},attempt:{},toast:null,helpersOpen:false,dirtyRender:false,db:null,canWrite:true,stale:false};
-const VIEWS=['discovery','admin','today','matches','tenants','properties','brokers','followups','helpers','profile','deleted'];
+const VIEWS=['quick','discovery','admin','today','matches','tenants','properties','brokers','followups','helpers','profile','deleted'];
 /* UI words only. Lead data (names, notes, societies) is never translated. */
 const I18N={hi:{
 'Matches':'मैच','Tenants':'किरायेदार','Properties':'प्रॉपर्टी','Brokers':'ब्रोकर','Follow-ups':'फॉलो-अप','Help & feedback':'मदद और सुझाव',"Today's work":'आज का काम','Profile':'प्रोफ़ाइल',
@@ -922,7 +924,9 @@ function anyChange(l){const c=changedFlags(l);return c.details||c.discussion||c.
 /* ===== Database ===== */
 /* Areas a lead belongs to (single localities, e.g. "Gachibowli"), used for per-person access. */
 function areaTokens(a){return String(a||'').split('/').map(x=>x.replace(/\(.*?\)/g,'').trim()).filter(Boolean);}
-function leadAreaKeys(l){const out=new Set();for(const p of String(l.society||'').split(/,|&|;|\n|\bor\b|\band\b/i)){for(const t of areaTokens(areaFor(p.trim())))out.add(t);}for(const t of areaTokens(areaFor(l.locality||'')))out.add(t);return [...out].sort();}
+const AREA_CANON={'hitech city':'Hitec City','hi-tech city':'Hitec City','hitec city':'Hitec City','fin district':'Financial District','financial district':'Financial District','gachibowli':'Gachibowli','kondapur':'Kondapur','madhapur':'Madhapur','kokapet':'Kokapet','narsingi':'Narsingi','nanakramguda':'Nanakramguda','manikonda':'Manikonda','nallagandla':'Nallagandla','gopanpally':'Gopanpally','tellapur':'Tellapur','khajaguda':'Khajaguda','raidurg':'Raidurg','puppalaguda':'Puppalaguda','kphb':'KPHB','kukatpally':'Kukatpally','miyapur':'Miyapur','hafeezpet':'Hafeezpet','jubilee hills':'Jubilee Hills','banjara hills':'Banjara Hills'};
+function canonArea(t){const k=String(t||'').toLowerCase().replace(/\s+/g,' ').trim();if(!k||/^(hyderabad|secunderabad|telangana|india|any|anywhere|na|n\/a|-)$/.test(k)||k.length<3||k.length>40)return '';return AREA_CANON[k]||k.replace(/\b[a-z]/g,c=>c.toUpperCase());}
+function leadAreaKeys(l){const out=new Set();for(const p of String(l.society||'').split(/,|&|;|\n|\bor\b|\band\b/i)){for(const t of areaTokens(areaFor(p.trim())))out.add(t);}const viaMap=areaTokens(areaFor(l.locality||''));if(viaMap.length)viaMap.forEach(t=>out.add(t));else for(const p of String(l.locality||'').split(/\/|,|;|&|\bor\b/i)){const c=canonArea(p);if(c)out.add(c);}return [...out].sort();}
 function leadDoc(o){const x={...o,areaKeys:leadAreaKeys(o)};const cur=S.byId.get(o.id);{const me=String(FB.user?.email||'').toLowerCase();if(me&&(x.callHistory||[]).length>((cur&&cur.callHistory)||[]).length&&!(x.calledBy||[]).includes(me))x.calledBy=[...(x.calledBy||[]),me];}if(cur){if(cur.viewers!==undefined)x.viewers=cur.viewers;else delete x.viewers;}else{x.viewers=FB.admin?[]:[String(FB.user?.email||'').toLowerCase()];}return x;}
 function clean(o){if(o&&o.id&&o.kind)o=leadDoc(o);return JSON.parse(JSON.stringify(o,(k,v)=>v===undefined?null:v));}
 async function writeLead(lead,{discussion,called}={}){if(S.viewAs){toast('You are viewing as someone else. Changes are off.');return false;}if(called&&lead?.discoveryId&&!isBroker(lead))BL.label(lead,'original','called_not_broker');
@@ -958,17 +962,22 @@ function takeAnchor(){const now=Date.now();if(S.anchor&&now-S.anchor.t<(S.view==
  const cards=[...document.querySelectorAll('#main [data-card]')];const c=cards.find(x=>x.getBoundingClientRect().bottom>80);if(!c)return null;return {sel:`[data-card="${CSS.escape(c.dataset.card)}"]`,top:c.getBoundingClientRect().top};}
 function putAnchor(a){if(!a)return;const el=document.querySelector(a.sel);if(!el)return;const d=el.getBoundingClientRect().top-a.top;if(Math.abs(d)>1)window.scrollBy(0,d);}
 document.addEventListener('pointerdown',e=>{const el=e.target.closest('label.onlyclosed')?.querySelector('input')||e.target.closest('button,[data-chip],[data-act],label.pill,input[type=checkbox],input[type=radio]');if(!el||!document.getElementById('main')?.contains(el))return;const sel=anchorSel(el.closest('[data-act],[data-chip],[data-tab],[data-mtab],[data-vtact],[data-step],[data-onlyclosed],[data-sortkey]')||el);if(sel)S.anchor={sel,top:(document.querySelector(sel)||el).getBoundingClientRect().top,t:Date.now()};},true);
+S.ui=(()=>{try{return localStorage.getItem('rd-ui')||'old';}catch(e){return 'old';}})();
+function uiBar(){return S.ui==='new'?`<div class="uibar"><small>New version</small><button class="uibtn old" data-ui-switch="old">${icon('undo-2')}Back to old version</button></div>`:`<div class="uibar"><button class="uibtn" data-ui-switch="new">${icon('sparkles')}Try the new version</button></div>`;}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-ui-switch]');if(!b)return;S.ui=b.dataset.uiSwitch;try{localStorage.setItem('rd-ui',S.ui);}catch(x){}S.view=S.ui==='new'?'quick':'today';window.scrollTo(0,0);render(true);});
 function render(force){
  const ae=document.activeElement;
  if(!force&&ae&&ae.closest&&ae.closest('#main')&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName)){S.dirtyRender=true;return;}
  S.dirtyRender=false;
  const c=computed();
- document.getElementById('nav').innerHTML=[['today',"Today's work",'sun'],['matches','Matches','list-checks'],['tenants','Tenants','users'],['properties','Properties','building-2'],['brokers','Brokers','briefcase'],['followups','Follow-ups','calendar'],['helpers','Help & feedback','message-square-heart'],['profile','Profile','circle-user-round'],['discovery','Facebook leads','radar'],['admin','Admin','shield-check']].filter(([id])=>!['admin','discovery'].includes(id)||FB.admin).map(([id,label,ic])=>`<button data-nav="${id}" ${S.view===id?'aria-current="page"':''}>${icon(ic)}${label}${c.counts[id]?`<b>${c.counts[id]}</b>`:''}</button>`).join('');
+ if(S.ui==='new'){if(S.loaded&&!S._uiInit){S._uiInit=true;if(!['quick','profile','discovery'].includes(S.view)||!location.hash)S.view='quick';}if(!['quick','profile','discovery','admin','helpers','deleted'].includes(S.view))S.view='quick';document.getElementById('nav').innerHTML=[['quick','Quick desk','table-2'],['profile','Profile','circle-user-round'],['discovery','Facebook leads','radar'],['admin','Admin','shield-check']].filter(([id])=>!['admin','discovery'].includes(id)||FB.admin).map(([id,label,ic])=>`<button data-nav="${id}" ${S.view===id?'aria-current="page"':''}>${icon(ic)}${label}</button>`).join('');}else{if(S.view==='quick')S.view='today';
+ document.getElementById('nav').innerHTML=[['today',"Today's work",'sun'],['matches','Matches','list-checks'],['tenants','Tenants','users'],['properties','Properties','building-2'],['brokers','Brokers','briefcase'],['followups','Follow-ups','calendar'],['helpers','Help & feedback','message-square-heart'],['profile','Profile','circle-user-round'],['discovery','Facebook leads','radar'],['admin','Admin','shield-check']].filter(([id])=>!['admin','discovery'].includes(id)||FB.admin).map(([id,label,ic])=>`<button data-nav="${id}" ${S.view===id?'aria-current="page"':''}>${icon(ic)}${label}${c.counts[id]?`<b>${c.counts[id]}</b>`:''}</button>`).join('');}
  const m=document.getElementById('main');
  const y=window.scrollY;const anc=takeAnchor();
  /* Keep the page as tall as it was while the new content is put in, so the browser never pulls the scroll position up; released a moment later. */
  if(S.loaded&&m.offsetHeight){m.style.minHeight=m.offsetHeight+'px';clearTimeout(S.mhT);const rel=()=>{if(window.AreaDiscovery?.state?.().busy&&S.view==='discovery'){S.mhT=setTimeout(rel,1500);return;}m.style.minHeight='';};S.mhT=setTimeout(rel,2500);}
  if(!S.loaded){m.innerHTML='<p class="loading">Loading your desk…</p>';}
+ else if(S.view==='quick'&&S.ui==='new')m.innerHTML=window.QuickDesk.view();
  else if(S.view==='helpers')m.innerHTML=helpersView(c);
  else if(S.view==='today')m.innerHTML=todayView(c);
  else if(S.view==='profile')m.innerHTML=profileView();
@@ -976,6 +985,7 @@ function render(force){
  else if(S.view==='discovery'&&FB.admin&&!S.viewAs)m.innerHTML=collectorGate()||window.AreaDiscovery.view();
  else m.innerHTML=listView(c);
  if(S.viewAs||billBanner())m.insertAdjacentHTML('afterbegin',viewAsBar()+billBanner());
+ if(S.loaded)m.insertAdjacentHTML('afterbegin',uiBar());
  renderLayer();
  fixIcons();
  watchMore();
