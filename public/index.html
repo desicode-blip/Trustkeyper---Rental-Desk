@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TrustKeyper Rental Desk</title>
-<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#0f6b55">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="color-scheme" content="light only"><meta name="theme-color" content="#0f6b55">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
@@ -18,14 +18,14 @@
  --amber:#8a5a00; --amber-soft:#fff4dc; --blue:#2d5bd7; --blue-soft:#e9efff; --grey-soft:#eef0ef;
  --display:"Manrope",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
  --body:"Figtree",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
- --r:12px; color-scheme:light;
+ --r:12px; color-scheme:light only;
 }
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+@media not all{:root:not([data-theme="light"]){
  --bg:#0f1513; --surface:#17201d; --ink:#e7eeeb; --muted:#9db0a9; --line:#2b3934;
  --accent:#4cc39f; --accent-soft:#183a30; --accent-ink:#06231b;
  --red:#ff8a80; --red-l1:#4a1f1c; --red-soft:#33201e; --green-soft:#16302a; --green-line:#2f5a49;
  --amber:#f2c467; --amber-soft:#3a2f17; --blue:#9bb4ff; --blue-soft:#1e2a4a; --grey-soft:#222c29; color-scheme:dark;}}
-:root[data-theme="dark"]{
+:root[data-theme="dark-off"]{
  --bg:#0f1513; --surface:#17201d; --ink:#e7eeeb; --muted:#9db0a9; --line:#2b3934;
  --accent:#4cc39f; --accent-soft:#183a30; --accent-ink:#06231b;
  --red:#ff8a80; --red-l1:#4a1f1c; --red-soft:#33201e; --green-soft:#16302a; --green-line:#2f5a49;
@@ -182,7 +182,7 @@ select.filter{background:var(--surface);border:1px solid var(--line);border-radi
 .card.golden{border-color:color-mix(in srgb,#c9a227 45%,var(--line));border-left:6px solid #c9a227;box-shadow:0 2px 14px rgba(201,162,39,.14)}
 .card.golden .cardtop{background:linear-gradient(90deg,rgba(201,162,39,.10),transparent 60%);margin:-4px -6px 0;padding:4px 6px;border-radius:10px}
 .tag.goldtag{display:inline-flex;align-items:center;gap:4px;background:#fbf3d5;color:#7a5b00;border:1px solid #e6cf7a;font-weight:700}.tag.goldtag svg{width:13px;height:13px;fill:#c9a227;stroke:#a8841a}
-@media (prefers-color-scheme:dark){.tag.goldtag{background:#3a2f12;color:#f2d47a;border-color:#6b5520}}
+@media not all{.tag.goldtag{background:#3a2f12;color:#f2d47a;border-color:#6b5520}}
 .bhkrow{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap}.bhkrow .ctl{flex:0 1 auto}.field.bhkmore{min-width:170px;max-width:200px;animation:pin .2s ease-out}
 .vtfield{max-width:none}
 .vk{grid-template-columns:max-content auto minmax(200px,1fr)}
