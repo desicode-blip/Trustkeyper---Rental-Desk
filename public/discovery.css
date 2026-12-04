@@ -165,3 +165,4 @@
 .fl-oneoff>summary{cursor:pointer;display:flex;gap:8px;align-items:center;font-weight:600}.fl-oneoff>summary svg{width:18px;height:18px}.fl-oneoff[open]>summary{margin-bottom:12px}
 .sch-opt input[type=radio]{margin-top:3px}
 @media(max-width:700px){.srch-facts{grid-template-columns:1fr}}
+.sch-h3{font-size:16px;margin:18px 0 4px}

@@ -1,7 +1,7 @@
 importScripts('config.js', 'extract.js', 'plan.js', 'groups.js', 'queue.js');
 const deskOrigins = new Set(rentalDeskConfig.deskOrigins);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-let session = null, busy = false, groupBusy = false;
+let session = null, busy = false, groupBusy = false, busyAt = 0;
 const stopped = status => ['login_required', 'access_blocked', 'private_group'].includes(status);
 async function extract(tabId, route) {
   if (route.mode === 'membership') {
@@ -122,8 +122,10 @@ async function runBatch(s) {
   return result;
 }
 async function handle(message, sender) {
+  // Watchdog (0.4.8): an operation stuck for over 8 minutes (e.g. a Facebook tab that never finished loading) no longer blocks every later run.
+  if ((busy || groupBusy) && Date.now() - (busyAt || 0) > 8 * 60000) {busy = false; groupBusy = false;}
   if (busy || groupBusy) throw new Error('A browser operation is already running.');
-  busy = true;
+  busy = true; busyAt = Date.now();
   try {
     const scope = /^[a-f0-9]{32}$/.test(message.scope || '') ? message.scope : 'tab-' + sender.tab.id;
     const stateKey = message.location && rentalDeskQueue.key(message.location, scope, message.daily ? 'daily' : 'scan');
@@ -270,7 +272,7 @@ async function manageGroups(message, sender = {tab: {id: 0}}) {
   if (message.action === 'joinGroups' && message.confirmJoin !== true) throw new Error('Select the groups and explicitly request joining them first.');
   const groups = message.action === 'discoverGroups' ? [] : validGroups(message.groups);
   if (groups.length > 3) throw new Error('Manage at most three groups per browser batch.');
-  groupBusy = true; let tab, keepOpen = false;
+  groupBusy = true; busyAt = Date.now(); let tab, keepOpen = false;
   try {
     if (message.action === 'discoverGroups') return await discoverAllGroups(message, sender);
     tab = await chrome.tabs.create({url: 'https://www.facebook.com/', active: false});

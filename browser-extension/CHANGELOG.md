@@ -2,6 +2,13 @@
 
 Baseline: Ajay's handoff build of the *Rental Desk Browser Collector* (`TrustKeyper-Collector-Handoff-2026-11-28`), which only allowed the collector's staging site (`trustkeyper-rental-staging.web.app`).
 
+## 0.4.8 — 4 Dec 2026
+
+**A stuck operation no longer blocks every later run.**
+- On 4 Dec a browser operation hung (a Facebook tab that never finished), so `busy` stayed true and the 11:17 auto-run got "did not respond" / "A browser operation is already running".
+- `background.js`: `busyAt` is stamped when an operation starts; if `busy`/`groupBusy` has been set for more than 8 minutes, the next request clears it and runs.
+- Desk (`discovery.js`): a failed auto-run is retried after 30 minutes instead of waiting the full 3 hours.
+
 ## 0.4.7 — 2 Dec 2026
 
 **No more "Extension context invalidated" after an update.**

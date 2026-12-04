@@ -45,7 +45,7 @@
     let sessionId, done = false, totals = {created: 0, updated: 0, rejected: 0, withoutContact: 0}, batches = 0, segments = 0, failure = '', stopReason = '', resumable = false;
     try {
       do {
-        const kwW = D.watches.find(x => x.location?.key === location.key), kws = options.keywords || (kwW ? searchMeta(kwW.id).keywords : null) || [];
+        const kwW = D.watches.find(x => x.location?.key === location.key), kws = options.keywords || (kwW && searchMeta(kwW.id).keywords?.length ? searchMeta(kwW.id).keywords : kwW ? kwDefault(location.locality, location.city, searchMeta(kwW.id).lookFor || 'both') : null) || [];
         const {result} = await agentRequest(sessionId ? 'continue' : 'collect', location, 90000, {sessionId, groups, daily: options.daily === true, keywords: kws, maxAgeDays: (D.fs || FS_DEF).maxAgeOn ? Number((D.fs || FS_DEF).maxAgeDays) || 7 : 60});
         try {window.deskNotePostAreas?.(result.posts || []);} catch (err) {}
         sessionId = result.sessionId; done = result.done !== false; stopReason = result.stopReason || ''; batches++;
@@ -313,8 +313,9 @@
     let user = null; try {user = window.stageApp().auth().currentUser;} catch (err) {} if (!user) return;
     const h = new Date().getHours() + new Date().getMinutes() / 60; if (h >= 8.75 && h < 10) return; // leave the 9:00 AM daily run alone
     const every = Math.max(1, Number(F.autoHours) || 3) * 3600000;
-    let last = 0; try {last = (await fdb.doc('config/fbAutoRun').get()).data()?.at || 0;} catch (err) {}
-    if (Date.now() - last < every) return;
+    let last = 0, lastOk = true; try {const A = (await fdb.doc('config/fbAutoRun').get()).data() || {}; last = A.at || 0; lastOk = A.ok !== false || !A.doneAt;} catch (err) {}
+    // a failed run is retried after 30 minutes, not after the full gap
+    if (Date.now() - last < (lastOk ? every : 30 * 60000)) return;
     try {await fdb.doc('config/fbAutoRun').set({at: Date.now(), by: FB.user?.email || ''});} catch (err) {return;}
     D.autoNote = 'Auto-run started ' + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'});
     if (!D.catalog) await loadCatalog();
@@ -1084,13 +1085,17 @@
   }
   // Schedule wizard: 1 what to collect → 2 which areas → 3 confirm
   // ---- Searches: one card per saved search = where + where to look + keywords + when ----
-  const kwDefault = (loc, city) => normArea(loc) === normArea(city) ? [`flat for rent ${city}`, `flatmates ${city}`] : [`${loc} flat for rent`, `${loc} flatmates`];
+  const LOOK = {both: ['Everything', 'Homes for rent and people looking for one'], owner: ['Homes for rent', 'Owners, flats, rooms and flatmate replacements on offer'], tenant: ['People looking for a home', 'Tenants and families asking for a flat, room or PG']};
+  const kwDefault = (loc, city, look = 'both') => {const at = normArea(loc) === normArea(city) ? city : loc;
+    const own = [`flat for rent ${at}`, `to let ${at}`, `flatmate replacement ${at}`], ten = [`looking for flat ${at}`, `need 2bhk ${at}`, `room required ${at}`];
+    return look === 'owner' ? own : look === 'tenant' ? ten : [own[0], ten[0], `flatmates ${at}`];};
+  window.searchLookFor = key => {const w = D.watches.find(x => x.location?.key === key); return (w && searchMeta(w.id).lookFor) || 'both';};
   function searchMeta(id) {return (SCH.meta?.search || {})[id] || {};}
   function schOpen(prefill, edit) {
     const avail = (D.catalog?.sources || []).filter(x => x.searchable ?? x.connected).map(x => x.id);
     if (edit) {const w = D.watches.find(x => x.id === edit); if (!w) return; const m = searchMeta(w.id);
-      D.sch = {edit: w.id, step: 2, whole: normArea(w.location.locality) === normArea(w.location.city), stateCode: w.location.stateCode, city: w.location.city, areas: [w.location.locality], input: '', sources: new Set(w.sources), keywords: (m.keywords || []).join('\n'), name: m.name || '', log: [], error: ''}; redraw(); return;}
-    D.sch = {step: 1, whole: !prefill, stateCode: 'TS', city: 'Hyderabad', input: '', areas: prefill ? [prefill] : [], sources: new Set(avail.includes('facebook') ? ['facebook'] : avail.slice(0, 1)), keywords: '', name: '', log: [], error: ''};
+      D.sch = {edit: w.id, step: 2, whole: normArea(w.location.locality) === normArea(w.location.city), stateCode: w.location.stateCode, city: w.location.city, areas: [w.location.locality], input: '', sources: new Set(w.sources), keywords: (m.keywords || []).join('\n'), name: m.name || '', look: m.lookFor || 'both', log: [], error: ''}; redraw(); return;}
+    D.sch = {step: 1, whole: !prefill, stateCode: 'TS', city: 'Hyderabad', input: '', areas: prefill ? [prefill] : [], sources: new Set(avail.includes('facebook') ? ['facebook'] : avail.slice(0, 1)), keywords: '', name: '', look: 'both', log: [], error: ''};
     redraw();
   }
   function schAddInput() {
@@ -1110,7 +1115,7 @@
         D.watches = (await call({action: 'saveDailyWatch', location, sources, enabled: true})).watches;
         await rememberArea(location, sources).catch(() => {});
         const w = D.watches.find(x => x.location?.key === location.key) || D.watches.find(x => normArea(x.location?.locality) === normArea(location.locality));
-        if (w) {if (M.deleted[w.id]) {delete M.deleted[w.id]; delete M.nums[w.id];} if (!M.nums[w.id]) M.nums[w.id] = M.next++; M.search[w.id] = {keywords: kws, name: String(W.name || '').trim().slice(0, 60)};}
+        if (w) {if (M.deleted[w.id]) {delete M.deleted[w.id]; delete M.nums[w.id];} if (!M.nums[w.id]) M.nums[w.id] = M.next++; M.search[w.id] = {keywords: kws, name: String(W.name || '').trim().slice(0, 60), lookFor: W.look || 'both'};}
         row.state = 'ok'; row.msg = w ? (W.edit ? `Search #${M.nums[w.id]} saved` : `Saved as search #${M.nums[w.id]}`) : 'Saved';
       } catch (err) {row.state = 'bad'; row.msg = /10|limit/i.test(err.message) ? 'Limit reached: up to 10 searches. Delete one first.' : err.message;}
       redraw();
@@ -1119,7 +1124,7 @@
   }
   function schWizardHtml() {
     const W = D.sch; if (!W) return '';
-    const steps = `<div class="wz-steps">${['Where', 'Look in', 'Keywords', 'Confirm'].map((t, i) => `<span class="${i + 1 === Math.min(W.step, 4) ? 'on' : i + 1 < W.step ? 'done' : ''}"><b>${i + 1}</b> ${t}</span>`).join('')}</div>`;
+    const steps = `<div class="wz-steps">${['Where', 'Look in', 'What to find', 'Confirm'].map((t, i) => `<span class="${i + 1 === Math.min(W.step, 4) ? 'on' : i + 1 < W.step ? 'done' : ''}"><b>${i + 1}</b> ${t}</span>`).join('')}</div>`;
     const err = W.error ? `<p class="gr-alert">${e(W.error)}</p>` : '';
     const srcs = (D.catalog?.sources || []).filter(x => x.searchable ?? x.connected);
     const places = W.whole ? [W.city] : W.areas, first = places[0] || W.city;
@@ -1141,15 +1146,17 @@
         <p class="place">${ic('info')} WhatsApp groups are not searched here.</p>
         ${err}<div class="row wz-actions">${back}<span class="grow"></span><button class="btn primary" data-discovery="schNext" ${W.sources.size ? '' : 'disabled'}>Next: keywords →</button></div>`;
     } else if (W.step === 3) {
-      body = `${steps}<h2>Any keywords to search on Facebook?</h2><p class="place">Each line is searched in public Facebook posts on every run, on top of your group list. Leave empty to use the automatic ones.</p>
-        <label class="field"><span class="lab">Keywords (one per line, up to 10)</span><textarea rows="5" data-sch="keywords" placeholder="${e(kwDefault(first, W.city).join('\n'))}&#10;2bhk no brokerage ${e(first)}">${e(W.keywords)}</textarea></label>
+      body = `${steps}<h2>What should this search find?</h2>
+        <div class="sch-src">${Object.entries(LOOK).map(([k, [t, d]]) => `<label class="sch-opt ${(W.look || 'both') === k ? 'on' : ''}"><input type="radio" name="schlook" data-discovery="schLook" data-v="${k}" ${(W.look || 'both') === k ? 'checked' : ''}><span><b>${ic(k === 'owner' ? 'house' : k === 'tenant' ? 'user-search' : 'layers')} ${t}</b><small>${d}</small></span></label>`).join('')}</div>
+        <h3 class="sch-h3">Keywords to search on Facebook</h3><p class="place">Each line is searched in public Facebook posts on every run, on top of your group list. Leave empty to use the automatic ones.</p>
+        <label class="field"><span class="lab">Keywords (one per line, up to 10)</span><textarea rows="5" data-sch="keywords" placeholder="${e(kwDefault(first, W.city, W.look).join('\n'))}">${e(W.keywords)}</textarea></label>
         <p class="place">Automatic: “${e(first)} ${normArea(first) === normArea(W.city) ? '' : e(W.city) + ' '}rent”. ${D.browserVersion && !/^0\.4\.([5-9]|\d\d)|^0\.[5-9]|^[1-9]/.test(D.browserVersion) ? '<b class="fl-warn-t">Your own keywords start working after the Chrome extension is reloaded to 0.4.5.</b>' : ''}</p>
         <label class="field"><span class="lab">Name for this search (optional)</span><input data-sch="name" value="${e(W.name)}" placeholder="e.g. Premium 3BHK west Hyderabad"></label>
         ${err}<div class="row wz-actions">${back}<span class="grow"></span><button class="btn primary" data-discovery="schNext">Next: review →</button></div>`;
     } else if (W.step === 4) {
       const kws = String(W.keywords || '').split(/\n|,|;/).map(k => k.trim()).filter(k => k.length >= 3);
       body = `${steps}<h2>${W.edit ? 'Save changes?' : places.length > 1 ? `Create ${places.length} searches?` : 'Create this search?'}</h2>
-        <div class="sch-sum"><p>${ic('map-pin')} <b>Where:</b> ${W.whole ? 'Whole ' + e(W.city) : places.map(a => e(a) + ', ' + e(W.city)).join(' · ')}</p><p>${ic('layers')} <b>Look in:</b> ${[...W.sources].map(label).map(e).join(', ')}</p><p>${ic('search')} <b>Keywords:</b> ${kws.length ? kws.map(e).join(' · ') : 'automatic'}</p><p>${ic('clock')} <b>When:</b> every day 9:00 AM, and every ${e((D.fs || FS_DEF).autoHours)} h while a desk tab is open</p></div>
+        <div class="sch-sum"><p>${ic('map-pin')} <b>Where:</b> ${W.whole ? 'Whole ' + e(W.city) : places.map(a => e(a) + ', ' + e(W.city)).join(' · ')}</p><p>${ic('layers')} <b>Look in:</b> ${[...W.sources].map(label).map(e).join(', ')}</p><p>${ic('target')} <b>Finds:</b> ${e(LOOK[W.look || 'both'][0])}</p><p>${ic('search')} <b>Keywords:</b> ${kws.length ? kws.map(e).join(' · ') : 'automatic'}</p><p>${ic('clock')} <b>When:</b> every day 9:00 AM, and every ${e((D.fs || FS_DEF).autoHours)} h while a desk tab is open</p></div>
         ${W.sources.has('facebook') && !W.edit ? '<p class="place">Next: add Facebook groups to this search on the <b>Facebook groups</b> tab (paste links or Find groups).</p>' : ''}
         ${err}<div class="row wz-actions">${back}<span class="grow"></span><button class="btn primary" data-discovery="schCreate">${ic('calendar-check')} ${W.edit ? 'Save changes' : 'Create'}</button></div>`;
     } else {
@@ -1181,8 +1188,9 @@
           <div class="sch-acts"><button class="btn fl-b-green" data-discovery="srchRun" data-id="${e(w.id)}" ${dis || (w.enabled ? '' : 'disabled')}>${ic('play')} Run now</button><button class="btn sch-view" data-discovery="watchOpen" data-id="${e(w.id)}" ${dis}>${ic('inbox')} Leads</button><button class="btn" data-discovery="srchEdit" data-id="${e(w.id)}" ${dis}>${ic('pencil')} Edit</button><button class="btn ${w.enabled ? 'sch-pause' : 'sch-resume'}" data-discovery="watchToggle" data-id="${e(w.id)}" ${dis}>${w.enabled ? ic('pause') + ' Pause' : ic('play') + ' Resume'}</button><button class="btn sch-del ${D.schDelArm === w.id ? 'armed' : ''}" data-discovery="schDelete" data-id="${e(w.id)}" ${dis}>${ic('trash-2')} ${D.schDelArm === w.id ? 'Confirm delete' : 'Delete'}</button></div></div>
           <dl class="srch-facts">
             <dt>${ic('map-pin')} Where</dt><dd>${whole ? `All of ${e(w.location.city)} · leads are tagged by the area the post mentions` : `${e(w.location.locality)}, ${e(w.location.city)}`}</dd>
+            <dt>${ic('target')} Finds</dt><dd>${e(LOOK[m.lookFor || 'both'][0])} <span class="place">· ${e(LOOK[m.lookFor || 'both'][1].toLowerCase())}</span></dd>
             ${w.sources.includes('facebook') ? `<dt>${ic('users')} Facebook groups</dt><dd>${c ? `${c.sel} of ${c.n} groups read (${c.joined} joined)` : 'Loading…'} · <button class="btn link" data-discovery="grpListOpen" data-key="${e(w.location.key)}">Manage this group list</button></dd>
-            <dt>${ic('search')} Facebook keywords</dt><dd>${kws ? kws.map(k => `<span class="srch-kw">${e(k)}</span>`).join('') : `<span class="srch-kw auto">${e(w.location.locality)}${whole ? '' : ' ' + e(w.location.city)} rent</span> <span class="place">automatic</span>`}</dd>` : ''}
+            <dt>${ic('search')} Facebook keywords</dt><dd>${kws ? kws.map(k => `<span class="srch-kw">${e(k)}</span>`).join('') : `${kwDefault(w.location.locality, w.location.city, m.lookFor || 'both').map(k => `<span class="srch-kw auto">${e(k)}</span>`).join('')} <span class="place">automatic</span>`}</dd>` : ''}
             <dt>${ic('globe')} Other sites</dt><dd>${other(w).length ? other(w).map(e).join(', ') : '<span class="place">None</span>'}</dd>
             <dt>${ic('history')} Last run</dt><dd>${w.lastRun ? `${e(timestamp(w.lastRun.startedAt))} · ${e(status(w.lastRun.status))}${w.lastRun.finishedAt ? ` · ${w.lastRun.created || 0} new, ${w.lastRun.updated || 0} refreshed` : ''}` : '<span class="place">Not run yet</span>'}</dd>
           </dl></article>`;
@@ -1360,6 +1368,7 @@
     case 'srchEdit': schOpen(null, button.dataset.id); break;
     case 'srchRun': runOneSearch(button.dataset.id); break;
     case 'schWhole': D.sch.whole = button.dataset.v === '1'; redraw(); break;
+    case 'schLook': D.sch.look = button.dataset.v; redraw(); break;
     case 'grpListOpen': {const w = schVisible().find(x => x.location.key === button.dataset.key); if (w) {D.dtab = 'groups'; D.stateCode = w.location.stateCode; D.city = w.location.city; D.locality = w.location.locality; D.groupLocation = null; D.facebookGroups = []; redraw(); ensureGroups();} break;}
     case 'tab': D.dtab = button.dataset.tab; redraw(); if (D.dtab === 'groups') ensureGroups(); break;
     case 'errClose': D.error = ''; redraw(); break;

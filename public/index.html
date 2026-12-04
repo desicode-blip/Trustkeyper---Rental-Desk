@@ -664,8 +664,8 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 <script src="/__/firebase/10.14.1/firebase-firestore-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-storage-compat.js"></script>
 <script src="/__/firebase/10.14.1/firebase-functions-compat.js"></script>
-<link rel="stylesheet" href="/discovery.css?v=160">
-<script src="/discovery.js?v=167"></script>
+<link rel="stylesheet" href="/discovery.css?v=161">
+<script src="/discovery.js?v=168"></script>
 <script src="/__/firebase/init.js"></script>
 <script>
 /* ===== Firebase home (rentaldesk.trustkeyper.com). Stands in for the Claude runtime the desk was first built on: same calls, Firebase underneath. ===== */
@@ -2379,7 +2379,7 @@ window.deskAutoImport=async function(records){if(!FB.admin||S.viewAs)return;let 
  for(const r of records||[]){if(!r||AUTOIMP.has(r.id))continue;if(cutoff&&when(r)<cutoff)continue;const v=r.verification;const loc=r.location||{};if(!(loc.stateCode==='TS'||/hyderabad|secunderabad|cyberabad|rangareddy|ranga reddy|medchal|sangareddy/i.test([loc.city,loc.state].join(' '))))continue;
   if(v?.decision==='rejected'||['rented','not_looking'].includes(v?.availability))continue;
   const c=v?.contact?.phone?v.contact:(r.contact||{});if(!/^[6-9]\d{9}$/.test(String(c.phone||'').replace(/\D/g,'').slice(-10)))continue;
-  if(S.leads.some(l=>l.discoveryId===r.id)){AUTOIMP.add(r.id);continue;}
+  {const lf=window.searchLookFor?.(loc.key)||'both';if(lf!=='both'&&(r.kind==='property'?'owner':'tenant')!==lf){AUTOIMP.add(r.id);continue;}}if(S.leads.some(l=>l.discoveryId===r.id)){AUTOIMP.add(r.id);continue;}
   AUTOIMP.add(r.id);try{const before=S.leads.length;const id=await deskImportDiscovery(r);r.deskLeadId=id;if(S.byId.get(id)?.discoveryId===r.id||S.leads.length>before)n++;}catch(e){AUTOIMP.delete(r.id);}}
  if(n)toast(n+' new Facebook lead'+(n>1?'s':'')+' added to Tenants / Properties / Brokers.');};
 
