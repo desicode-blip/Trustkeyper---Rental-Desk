@@ -646,6 +646,36 @@ html.modal-open,html.modal-open body{overflow:hidden!important}html.modal-open b
 #main .card.collapsed .cbody{display:none}.qacts{gap:8px}.qacts .btn{min-height:34px;padding:6px 12px;font-size:14px}#main .card.expanded .qacts,#layer .qacts{display:none}#main .card.collapsed .hdwrap{cursor:pointer}#main .card.collapsed{padding-bottom:4px}.ctog{align-self:flex-end;font-size:14px;white-space:nowrap}#main .card .hdright{flex-direction:column;align-items:flex-end;gap:10px}#main .card .hdright .ctog{margin-top:auto}#layer .ctog{display:none}#main .card .hdwrap:hover .ctog{text-decoration:underline}
 .tag.blmaybe{border:1px dashed currentColor;background:transparent}.tag.blmaybe.broker{color:var(--amber)}.tag.blmaybe.orig{color:var(--accent)}
 .mhnew{justify-content:space-between;align-items:center;margin:4px 0 10px;padding:10px 12px;border:1px dashed var(--line);border-radius:10px}
+/* Compact card rows (collapsed cards read like a sheet; tap to expand) */
+.cards:has(.crhead){gap:6px}
+.crhead,.crow{display:grid;grid-template-columns:34px 118px minmax(140px,1.2fr) minmax(110px,1.3fr) 62px 74px 78px 82px 104px 150px;align-items:center;column-gap:12px}
+.crhead{padding:2px 14px 0;border:1px solid transparent;border-left:6px solid transparent;font-size:12.5px;font-weight:600;color:var(--muted,#6b7280);text-transform:none}
+#main .card.compact{padding:0;contain-intrinsic-size:auto 60px}#main .card.compact .cardmain{padding:9px 14px}
+#main .card.compact .crow{cursor:pointer}
+#main .card.compact:hover{background:#fafcfb}
+.crow .num{width:26px;height:26px;font-size:13px}
+.crtype{display:flex;flex-wrap:wrap;gap:4px}.crtype .tag{font-size:12px;padding:1px 7px}
+.crwho{min-width:0}.crwho b{display:block;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crph{display:block;font-variant-numeric:tabular-nums;color:#14523c;font-weight:600;font-size:13.5px}
+.crarea{min-width:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.crbhk,.crrent,.crfurn{white-space:nowrap}
+.crnone{color:#a3aaa6;font-style:italic}
+.crow .crlab,.crbr{display:none}
+.crpost{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px}
+.crpost small{font-size:11px;color:#9aa19d;padding-left:8px;white-space:nowrap}
+.crlast{font-size:13px;white-space:nowrap}.crlast small:not(.crlab){display:block;color:#6b7280;font-size:11.5px;overflow:hidden;text-overflow:ellipsis;max-width:110px}
+.cracts{display:flex;align-items:center;justify-content:flex-end;gap:6px;white-space:nowrap}
+.cracts .crcall{min-height:34px;padding:6px 12px}
+.cracts .crtog{padding:6px}
+@media(max-width:1100px){.crhead{display:none}
+ .crow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px}
+ .crnum{order:0}.crwho{order:1;flex:1 1 140px}.cracts{order:2;margin-left:auto}
+ .crtype{order:3;padding-left:42px}.crarea{order:4;flex:1 1 0;min-width:120px;color:var(--muted,#4b5563);-webkit-line-clamp:1}.crow .crbr{order:5;display:block;flex-basis:100%;height:0}
+ .crbhk,.crrent,.crfurn,.crposted,.crlast{order:6;display:flex;flex-direction:column;align-items:flex-start}
+ .crbhk{padding-left:42px}
+ .crow .crlab{display:block;font-size:11px;color:#8a918d;font-weight:600}
+}
+@media(max-width:520px){.crbhk,.crrent,.crfurn,.crposted,.crlast{gap:0}.crow{gap:6px 12px}.cracts .crcall{padding:6px 10px}}
 </style>
 </head>
 <body>
@@ -1013,7 +1043,7 @@ function filterList(list){
  const q=S.query.trim().toLowerCase();
  return sortList(list).filter(l=>{
   if(S.kindFilter!=='all'&&l.kind!==S.kindFilter)return false;
-  if(S.source!=='all'&&sourceGroup(l)!==S.source)return false;
+  if(FB.admin&&S.source!=='all'&&sourceGroup(l)!==S.source)return false;
   if(S.dFrom||S.dTo){const d=addedDay(l);if(!d||(S.dFrom&&d<S.dFrom)||(S.dTo&&d>S.dTo))return false;}
   if(S.contact==='phone'&&!phone(l.phone))return false;
   if(S.contact==='missing'&&phone(l.phone))return false;
@@ -1021,7 +1051,7 @@ function filterList(list){
   if(S.contact==='golden'&&!isGolden(l))return false;
   if(S.contact==='owners'&&(l.kind!=='owner'||isBroker(l)))return false;
   if(S.contact==='sheet'&&!(l.sheetChanges||[]).length)return false;
-  return !q||`${l.name||''} ${l.phone||''} ${l.society||''} ${l.requirement||''} ${l.notes||''} ${l.source||''}`.toLowerCase().includes(q);
+  return !q||`${l.name||''} ${l.phone||''} ${l.society||''} ${l.requirement||''} ${l.notes||''} ${FB.admin?l.source||'':''}`.toLowerCase().includes(q);
  });
 }
 function sourceGroup(l){const s=String(l.source||'');if(s.startsWith('Facebook'))return 'Facebook';if(s.startsWith('WhatsApp'))return 'WhatsApp';if(l.source==='Excel reference')return 'Existing sheet';if(l.discoveredAt)return 'Other online';return 'Manual / other';}
@@ -1051,7 +1081,7 @@ function toolsBar(){
  return `<div class="tools ${S.searchFocus?'searching':''}"><label class="search"><span class="sr">Search</span>${icon('search')}<input id="q" placeholder="${S.searchFocus?'Search name, number or area':'Search'}" value="${esc(S.query)}" autocomplete="off"></label>
  <div class="sortbar" role="group" aria-label="Sort by"><span class="sortlab">Sort by</span>${SORTS.map(([k,t])=>{const on=sk===k;const lbl=k==='rent'?rentLbl:t;return `<button type="button" class="sortpill ${on?'on':''}" data-sortkey="${k}" aria-pressed="${on}" title="${k==='rel'?'Golden leads first, then newest':on?(sd==='asc'?'Ascending. Click for descending':'Descending. Click for ascending'):'Sort by '+lbl}">${esc(lbl)}${on&&k!=='rel'?`<span class="sdir">${icon(sd==='asc'?'arrow-up':'arrow-down')}</span>`:''}</button>`;}).join('')}</div>
  <div class="sortbar filterbar" role="group" aria-label="Filter"><span class="sortlab">Filter</span><span class="dwrap"><button type="button" class="fctl ${S.dFrom||S.dTo?'on':''}" data-act="dpop" aria-expanded="${!!S.datePop}">${icon('calendar')}${esc(dateRangeLabel())}${S.dFrom||S.dTo?`<span class="dx" data-act="dclear" title="Clear dates">${icon('x')}</span>`:''}</button>${datePop()}</span>
- <select class="fctl ${S.source!=='all'?'on':''}" id="fsource" aria-label="Source">${['all','Facebook','WhatsApp','Existing sheet','Other online','Manual / other'].map(v=>`<option value="${v}" ${S.source===v?'selected':''}>${v==='all'?'Sources':v}</option>`).join('')}</select>
+ ${FB.admin?`<select class="fctl ${S.source!=='all'?'on':''}" id="fsource" aria-label="Source">${['all','Facebook','WhatsApp','Existing sheet','Other online','Manual / other'].map(v=>`<option value="${v}" ${S.source===v?'selected':''}>${v==='all'?'Sources':v}</option>`).join('')}</select>`:''}
  ${S.view==='brokers'||S.view==='followups'?`<select class="filter" id="fkind" aria-label="Lead type">${[['all','Tenants and properties'],['tenant','Tenants'],['owner','Properties']].map(([v,t])=>`<option value="${v}" ${S.kindFilter===v?'selected':''}>${t}</option>`).join('')}</select>`:''}
  <select class="fctl ${S.contact!=='all'?'on':''}" id="fcontact" aria-label="Contact">${[['all','Contacts'],['golden','Golden leads (sales sheet)'],...(S.view==='properties'?[['owners','Home owners']]:[]),['phone','Has phone'],['missing','Missing phone'],['broker','Brokers'],['sheet','Sheet updates to review']].map(([v,t])=>`<option value="${v}" ${S.contact===v?'selected':''}>${t}</option>`).join('')}</select></div></div>`;
 }
@@ -1100,13 +1130,13 @@ function listView(c){
   <div class="tabs"><button data-tab="today" class="todaytab" aria-pressed="${S.tab==='today'}">${icon('sparkles')}Today's leads<b class="${all.filter(isNew).length?'live':''}">${all.filter(isNew).length}</b></button><button data-tab="incomplete" aria-pressed="${S.tab==='incomplete'}">To call<b>${inc.length}</b></button><button data-tab="all" aria-pressed="${S.tab==='all'}">All ${label}<b>${all.length}</b></button></div>${S.tab==='all'?`<label class="onlyclosed"><input type="checkbox" role="switch" data-onlyclosed="1" ${S.onlyClosed?'checked':''}><span class="sw" aria-hidden="true"></span>Show only ${closedLabel.toLowerCase()} <b>${closedN}</b></label>`:''}${toolsBar()}
   <p class="count">${rows.length} ${rows.length===1?'record':'records'}</p>`;
   const lk=[v,S.tab,S.query,S.source,S.contact,S.sortKey,S.sortDir,S.kindFilter].join('|');if(S.limitKey!==lk){S.limitKey=lk;S.limit=S.restoreLimit||20;S.restoreLimit=0;}S.pageRows=rows;
-  html+=rows.length?`<div class="cards">${rows.slice(0,S.limit).map((l,i)=>(i===S.sentFrom?sentDivider(rows.length-S.sentFrom):'')+card(l,{queue:S.tab==='incomplete',serial:i+1})).join('')}</div>${rows.length>S.limit?`<div class="moremark" data-more="1">Loading more…</div>`:''}`:`<div class="empty"><h3>${S.tab==='incomplete'?'No calls waiting':'Nothing here yet'}</h3><p>${S.tab==='incomplete'?'Leads without a phone number are under the All tab.':'Add one with the button above.'}</p></div>`;
+  html+=rows.length?`<div class="cards">${cardsHead(v==='properties'?'owner':v==='brokers'?'mixed':'tenant')}${rows.slice(0,S.limit).map((l,i)=>(i===S.sentFrom?sentDivider(rows.length-S.sentFrom):'')+card(l,{queue:S.tab==='incomplete',serial:i+1})).join('')}</div>${rows.length>S.limit?`<div class="moremark" data-more="1">Loading more…</div>`:''}`:`<div class="empty"><h3>${S.tab==='incomplete'?'No calls waiting':'Nothing here yet'}</h3><p>${S.tab==='incomplete'?'Leads without a phone number are under the All tab.':'Add one with the button above.'}</p></div>`;
   return html;
  }
  if(v==='followups'){
   const rows=filterList(c.due);
   html+=`<div class="head"><div><h1>Follow-ups</h1><p class="sub">Calls planned for today or earlier, oldest first.</p></div></div>${toolsBar()}<p class="count">${rows.length} due</p>`;
-  html+=rows.length?`<div class="cards">${rows.map((l,i)=>l.kind==='tenant'&&l.status!=='closed'&&leadReadiness(l)==='ready'?card(l,{opts:c.pairs.get(l.id)||[],pairMode:true,serial:i+1}):card(l,{serial:i+1})).join('')}</div>`:`<div class="empty"><h3>No follow-ups due</h3><p>Set a next follow-up date on any lead to see it here on that day.</p></div>`;
+  html+=rows.length?`<div class="cards">${cardsHead('tenant')}${rows.map((l,i)=>l.kind==='tenant'&&l.status!=='closed'&&leadReadiness(l)==='ready'?card(l,{opts:c.pairs.get(l.id)||[],pairMode:true,serial:i+1}):card(l,{serial:i+1})).join('')}</div>`:`<div class="empty"><h3>No follow-ups due</h3><p>Set a next follow-up date on any lead to see it here on that day.</p></div>`;
   return html;
  }
  if(v==='deleted'){
@@ -1285,6 +1315,29 @@ function essHtml(l){
 function refreshEss(id){const el=document.querySelector(`[data-ess="${CSS.escape(id)}"]`);const l=S.byId.get(id);if(!el||!l)return;const t=document.createElement('div');t.innerHTML=essHtml(l);el.replaceWith(t.firstElementChild);fixIcons();}
 const maskName=e=>{const p=(S.profiles?.[e]?.name)||String(e).split('@')[0];const w=String(p).split(/\s+/)[0];return w.length<3?w[0]+'**':w[0]+'*'.repeat(Math.min(5,w.length-2))+w[w.length-1];};
 function movedStub(l){return `<article class="card closed collapsed" data-card="${esc(l.id)}"><div class="cardmain"><div class="hdwrap"><div class="hdleft"><h3>${esc(l.name||(l.kind==='owner'?'Owner':'Tenant'))} <span class="tag">Cancelled</span></h3><p class="place">${icon('arrow-right-left')}After your call this lead was given to the person for its area${l.closedAt?' · '+shownDate(l.closedAt):''}. Nothing more to do here.</p></div></div></div></article>`;}
+/* Compact card row (10 Dec 2026): the collapsed card is one sheet-like line; tap to expand to the full card. */
+function postedInfo(l){const raw=l.postedAt||l.listedAt||'';let t=/T\d/.test(String(raw))?Date.parse(raw):0;if(!t){const d=date(raw);t=d?Date.parse(d+'T12:00:00+05:30'):0;}if(!t)return null;const day=localDay(new Date(t)),n=Math.max(0,Math.round((Date.parse(localDay()+'T00:00:00Z')-Date.parse(day+'T00:00:00Z'))/864e5));const dt=new Date(day+'T12:00:00Z');const sameYr=day.slice(0,4)===localDay().slice(0,4);return {n,day,label:n===0?'Today':n===1?'1 day':n+' days',date:dt.toLocaleDateString('en-IN',{day:'numeric',month:'short',...(sameYr?{}:{year:'numeric'})}),cls:n<3?'new':n<14?'ok':n<30?'mid':'old'};}
+function postedHtml(l){const p=postedInfo(l);return p?`<span class="crpost" title="Ad posted on ${esc(p.date)}"><span class="qd-age ${p.cls}">${p.label}</span><small>${esc(p.date)}</small></span>`:`<span class="crpost"><span class="crnone" title="Date of the ad is not known">—</span></span>`;}
+function lastCallHtml(l){const h=(l.callHistory||[]).slice(-1)[0];const t=h?Date.parse(h.at):0;if(!t)return '<span class="crnone">Never</span>';const n=Math.max(0,Math.round((Date.parse(localDay()+'T00:00:00Z')-Date.parse(localDay(new Date(t))+'T00:00:00Z'))/864e5));return `${n===0?'Today':n===1?'Yesterday':n+' days ago'}${h.outcome?`<small>${esc(h.outcome)}</small>`:''}`;}
+const shortMoney=n=>n?'₹'+(n>=1e5?(n/1e5).toFixed(n%1e5?1:0)+'L':Math.round(n/1000)+'k'):'';
+function bhkShort(p,l){if(p.scope==='room')return 'Room';if(p.scope==='shared')return 'Shared';if(p.beds)return p.beds===0.5?'1RK':p.beds+'BHK';const m=String(l.requirement||'').match(/(\d(?:\.5)?)\s*-?\s*bhk/i);return m?m[1]+'BHK':'';}
+function furnShort(l){const f=String(l.furnishing||leadDetails(l).furnishing||'').toLowerCase();return /semi/.test(f)?'Semi':/un|bare|empty/.test(f)?'Empty':/full|furn/.test(f)?'Full':/any/.test(f)?'Any':'';}
+function cardsHead(kind){const own=kind==='owner';return `<div class="crhead" aria-hidden="true"><span></span><span>Type</span><span>Name · phone</span><span>${own?'Society / area':'Area / society'}</span><span>BHK</span><span>${own?'Rent':kind==='mixed'?'Rent / budget':'Budget'}</span><span>Furnished</span><span>Posted</span><span>Last call</span><span></span></div>`;}
+function compactRow(l,{serial,num}={}){const m=merged(l),p=prepare(m),owner=l.kind==='owner',id=esc(l.id),[st,stLabel]=stateOf(l),closed=l.status==='closed';
+ const ph=p.phone||'';const area=l.society||'';const bhk=bhkShort(p,m),amt=shortMoney(p.amount),furn=furnShort(m);
+ const n=num||serial;
+ return `<div class="crow" data-ctoggle="${id}" title="Tap to see all details">
+  <span class="crnum">${n?`<span class="num ${num?'':'serial'}">${n}</span>`:''}</span>
+  <span class="crtype"><span class="tag ${isBroker(l)?'broker':owner?'owner':'tenant'}">${esc(leadRole(l))}</span>${isGolden(l)?`<span class="tag goldtag" title="Golden lead">${icon('star')}Golden</span>`:''}${closed?`<span class="tag closedtag">${esc(leadClosureLabel(l))}</span>`:''}</span>
+  <span class="crwho"><b class="nodict">${esc(l.name||(owner?'Owner':'Tenant'))}</b>${ph?`<span class="crph">${esc(ph)}</span>`:'<span class="crnone">no number</span>'}</span>
+  <span class="crarea">${area?esc(area):`<span class="crnone">${owner?'Area?':'Area?'}</span>`}</span>
+  <span class="crbr"></span><span class="crbhk"><small class="crlab">BHK</small>${bhk?esc(bhk):'<span class="crnone">BHK?</span>'}</span>
+  <span class="crrent"><small class="crlab">${owner?'Rent':'Budget'}</small>${amt?esc(amt):`<span class="crnone">${owner?'Rent?':'Budget?'}</span>`}</span>
+  <span class="crfurn"><small class="crlab">Furnished</small>${furn?esc(furn):'<span class="crnone">—</span>'}</span>
+  <span class="crposted"><small class="crlab">Posted</small>${postedHtml(l)}</span>
+  <span class="crlast"><small class="crlab">Last call</small>${lastCallHtml(l)}</span>
+  <span class="cracts">${ph&&!closed?`<button class="btn callbtn crcall" data-act="callwith" data-id="${id}">${icon('phone-call')}Call</button><button class="btn qd-ibtn" data-act="noanswer" data-id="${id}" title="No answer" aria-label="No answer">${icon('phone-missed')}</button>`:''}${closed?'':`<button class="btn qd-ibtn danger" data-act="gone" data-id="${id}" title="${owner?'Not available':'No longer looking'}" aria-label="${owner?'Not available':'No longer looking'}">${icon('circle-x')}</button>`}<button type="button" class="btn link ctog crtog" data-act="ctoggle" data-id="${id}" aria-expanded="false" aria-label="Show details" title="${esc(stLabel)} · show details">${icon('chevron-down')}</button></span>
+ </div>`;}
 function card(l,{opts,num,queue,pairMode,serial}={}){if(l.movedAway)return movedStub(l);
  const d=draftOf(l),p=prepare(l),[st,stLabel]=stateOf(l),tags=sourceTags(l);
  const blockers=matchingBlockers(l),ch=changedFlags(l),changes=ch.details||ch.discussion||ch.followup||ch.review;
@@ -1301,7 +1354,7 @@ function card(l,{opts,num,queue,pairMode,serial}={}){if(l.movedAway)return moved
  const ph=owner?(l.photoList||[]):[];
  const thumb=ph.length?`<button type="button" class="cthumb" data-act="tophotos" data-id="${id}" aria-label="See all ${ph.length} photo${ph.length>1?'s':''}"><img src="${esc(ph[0].url)}" alt="" loading="lazy">${ph.length>1?`<span class="cmore">${icon('images')}+${ph.length-1}</span>`:''}</button>`:'';
  const ess=essHtml(l);
- const chips=`<div class="chips"><span>${esc(tags.source)}</span>${tags.posted?`<span>Posted ${shownDate(tags.posted)}</span>`:''}${tags.url?`<a class="srclink" href="${esc(tags.url)}" target="_blank" rel="noopener" title="Open the original post">${/facebook\.com|fb\.com/i.test(tags.url)?'Facebook':/whatsapp/i.test(tags.url)?'WhatsApp':/nobroker/i.test(tags.url)?'NoBroker':/squareyards/i.test(tags.url)?'Square Yards':/reddit/i.test(tags.url)?'Reddit':'Original post'} ↗</a>`:''}${/^https?:\/\//i.test(l.photos||'')?`<a href="${esc(l.photos)}" target="_blank" rel="noopener">Photos ↗</a>`:''}${l.dataWarnings?.length?`<span title="${esc(l.dataWarnings.join(' · '))}">Source checks: ${l.dataWarnings.length}</span>`:''}</div>`;
+ const pi=postedInfo(l);const chips=`<div class="chips">${FB.admin?`<span>${esc(tags.source)}</span>`:''}${pi?`<span title="Date the ad was posted">Posted ${pi.n===0?'today':pi.label+' ago'} · ${esc(pi.date)}</span>`:''}${FB.admin&&tags.url?`<a class="srclink" href="${esc(tags.url)}" target="_blank" rel="noopener" title="Open the original post">${/facebook\.com|fb\.com/i.test(tags.url)?'Facebook':/whatsapp/i.test(tags.url)?'WhatsApp':/nobroker/i.test(tags.url)?'NoBroker':/squareyards/i.test(tags.url)?'Square Yards':/reddit/i.test(tags.url)?'Reddit':'Original post'} ↗</a>`:''}${/^https?:\/\//i.test(l.photos||'')?`<a href="${esc(l.photos)}" target="_blank" rel="noopener">Photos ↗</a>`:''}${FB.admin&&l.dataWarnings?.length?`<span title="${esc(l.dataWarnings.join(' · '))}">Source checks: ${l.dataWarnings.length}</span>`:''}</div>`;
  const ask=p.phone&&blockers.length?`<p class="ask"><b>Ask on the call:</b> ${blockers.map(b=>b.label.toLowerCase()).join(', ')}.</p>`:(!owner&&p.phone&&!p.societyKey&&!flexibleArea(l.society)?`<p class="ask"><b>Ask on the call:</b> which areas work?</p>`:'');
  const saveBtn=S.attempt['err:'+l.id]?`<p class="msg-err" role="alert">${esc(S.attempt['err:'+l.id])}</p>`:'';
  const notes=`<section class="notes"><h4>Log today's call</h4><p class="place stepintro">Write what was said and set the next follow-up. It saves to History by itself.</p>
@@ -1323,7 +1376,9 @@ function card(l,{opts,num,queue,pairMode,serial}={}){if(l.movedAway)return moved
  const tog=`<button type="button" class="btn link ctog" data-act="ctoggle" data-id="${id}" aria-expanded="${open}">${icon(open?'chevron-up':'chevron-down')}${open?'Collapse':'Show details'}</button>`;
  const head=`<div class="hdwrap" data-ctoggle="${id}"><div class="hdleft">${top}${ess}${chips}<div class="row qacts">${stBtns}</div></div>${thumb?`<div class="hdmid">${thumb}</div>`:'<div class="hdspace"></div>'}<div class="hdright">${stateHtml}${tog}</div></div>`;
  const body=`<div class="cardmain">${head}<div class="cbody">${closedBox}${sheetBox}${ask}${optCols(fieldsBlock(l,d))}${saveBtn}${notes}${status}</div></div>`;
- const cls=`card ${st} ${num&&l.matchCompleted?'done':''} ${isGolden(l)?'golden':''} ${open?'expanded':'collapsed'}`;
+ const compact=!open&&!(opts&&(num||pairMode));
+ const cls=`card ${st} ${num&&l.matchCompleted?'done':''} ${isGolden(l)?'golden':''} ${open?'expanded':'collapsed'} ${compact?'compact':''}`;
+ if(compact)return `<article class="${cls}" data-card="${id}"><div class="cardmain">${compactRow(l,{serial,num})}</div></article>`;
  if(opts&&(num||pairMode)&&l.kind==='tenant'&&l.status!=='closed'){
   return `<article class="${cls} pair" data-card="${id}">${body}${dealPanel(l,opts)}<div class="cbody">${matchCalls(l,opts)}</div></article>`;
  }
