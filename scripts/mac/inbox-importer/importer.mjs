@@ -9,13 +9,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import {initializeApp, cert} from 'firebase-admin/app';
+import {initializeApp, cert, applicationDefault} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
 
 const HOME = os.homedir();
 const SUPPORT = path.join(HOME, 'Library/Application Support/TrustKeyper');
 const INBOX = process.env.RD_INBOX || path.join(HOME, 'RentalDesk-Inbox');
 const KEY = process.env.RD_KEY || path.join(SUPPORT, 'rentaldesk-importer-key.json');
+// No key file (the org blocks service-account keys): use the one-time Google sign-in made with
+// `gcloud auth application-default login` (stored in ~/.config/gcloud/application_default_credentials.json).
+const ADC = process.env.GOOGLE_APPLICATION_CREDENTIALS || path.join(HOME, '.config/gcloud/application_default_credentials.json');
+const PROJECT = 'trustkeyper-rental-desk';
 const LOG = path.join(HOME, 'Library/Logs/rentaldesk-importer.log');
 const log = (...a) => fs.appendFileSync(LOG, new Date().toISOString() + ' ' + a.join(' ') + '\n');
 
@@ -34,8 +38,11 @@ function phone(value) {
 async function main() {
   if (!fs.existsSync(INBOX)) {log('inbox missing', INBOX); return;}
   const files = fs.readdirSync(INBOX).filter(n => /^gpt-.*\.json$/i.test(n)).sort();
-  if (!fs.existsSync(KEY)) {log('no key file', KEY, '- waiting files:', files.length); return;}
-  const app = initializeApp({credential: cert(JSON.parse(fs.readFileSync(KEY, 'utf8')))});
+  let credential;
+  if (fs.existsSync(KEY)) credential = cert(JSON.parse(fs.readFileSync(KEY, 'utf8')));
+  else if (fs.existsSync(ADC)) {process.env.GOOGLE_APPLICATION_CREDENTIALS = ADC; process.env.GOOGLE_CLOUD_PROJECT = PROJECT; credential = applicationDefault();}
+  else {log('no sign-in (key file or gcloud application-default login) - waiting files:', files.length); return;}
+  const app = initializeApp({credential, projectId: PROJECT});
   const db = getFirestore(app);
   const status = patch => db.doc('config/macImporter').set({...patch, lastRun: Date.now(), host: os.hostname()}, {merge: true}).catch(e => log('status error', e.message));
   if (!files.length) {await status({waiting: 0}); return;}

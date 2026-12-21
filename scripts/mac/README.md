@@ -34,9 +34,11 @@ writes new leads to Firestore, moves finished files to `done/` (files that fail 
 and reports to `config/macImporter`. While it reports, the desk page's own Chrome importer stands aside
 and the red "Leads are not flowing in" bar stops asking for folder access. Log: `~/Library/Logs/rentaldesk-importer.log`.
 
-Needs a Firebase service-account key (trustkeyper-rental-desk > Project settings > Service accounts >
-Generate new private key) saved as `~/Library/Application Support/TrustKeyper/rentaldesk-importer-key.json`, chmod 600.
-Never commit the key.
+Sign-in: the TrustKeyper Google org blocks service-account keys, so the importer uses a one-time Google sign-in
+as info@trustkeyper.com: `gcloud auth application-default login` (Aman signs in in the browser), then
+`gcloud auth application-default set-quota-project trustkeyper-rental-desk`. If that sign-in ever lapses, the importer
+stops reporting, the red bar says so, and the desk page's own Chrome import takes over again.
+(A key file at `~/Library/Application Support/TrustKeyper/rentaldesk-importer-key.json`, chmod 600, is used instead if one exists. Never commit it.)
 
 Install:
 ```
