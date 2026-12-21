@@ -394,6 +394,7 @@
   async function idbPut(v) {const db = await idb(); await new Promise(r => {const t = db.transaction('h', 'readwrite'); t.objectStore('h').put(v, 'dir'); t.oncomplete = r; t.onerror = r;});}
   async function inboxInit() {
     if (INBOX.inited) return; INBOX.inited = true;
+    try {fdb.doc('config/macImporter').onSnapshot(d => {INBOX.mac = d.exists ? d.data() : null; redraw();}, () => {});} catch (err) {}
     INBOX.handle = await idbGet(); INBOX.state = INBOX.handle ? (await INBOX.handle.queryPermission({mode: 'readwrite'})) : 'none'; redraw();
     setInterval(() => inboxScan().catch(() => {}), 10 * 60000); setTimeout(() => inboxScan().catch(() => {}), 20000);
   }
@@ -428,6 +429,7 @@
   }
   async function inboxScan(manual) {
     if (!FB.admin || INBOX.busy) return;
+    if (!manual && INBOX.mac?.lastRun && Date.now() - INBOX.mac.lastRun < 30 * 60000) return; // the Mac background importer is doing it
     if (!INBOX.handle) {inboxHealth({state: 'none'}); return;}
     INBOX.state = await INBOX.handle.queryPermission({mode: 'readwrite'}); if (INBOX.state !== 'granted') {inboxHealth({state: INBOX.state}); redraw(); return;}
     INBOX.busy = true; const sum = {files: 0, added: 0, skipped: 0, at: Date.now(), reasons: {}};
@@ -456,8 +458,11 @@
     if (!FB.admin) return '';
     inboxInit();
     const msgs = [], hrs = x => Math.round((Date.now() - x) / 36e5);
-    if (INBOX.state !== 'granted') msgs.push(`ChatGPT lead inbox is ${INBOX.handle ? 'waiting for folder access' : 'not connected'} in this Chrome, so WhatsApp leads are not being imported. <button class="btn primary" data-discovery="${INBOX.handle ? 'inboxAgain' : 'inboxConnect'}">${ic('key-round')} ${INBOX.handle ? 'Allow access again' : 'Connect the inbox folder'}</button> then choose <b>Allow on every visit</b>.`);
-    else if (INBOX.last?.retry) msgs.push(`${INBOX.last.retry} inbox file${INBOX.last.retry === 1 ? '' : 's'} had a save that failed; ${INBOX.last.retry === 1 ? 'it stays' : 'they stay'} in the folder and will be tried again.`);
+    const MI = INBOX.mac, macOk = MI && MI.lastRun && Date.now() - MI.lastRun < 30 * 60000; // Mac background importer (scripts/mac/inbox-importer) reported in the last 30 min
+    if (macOk) {if (MI.retry) msgs.push(`${MI.retry} inbox file${MI.retry === 1 ? '' : 's'} had a save that failed on the Mac importer; it will be tried again.`);}
+    else if (MI && MI.lastRun) msgs.push(`The Mac lead importer has not reported for ${hrs(MI.lastRun)} hours, so WhatsApp leads from ChatGPT may be waiting. Check that the Mac is awake.`);
+    else if (INBOX.state !== 'granted') msgs.push(`ChatGPT lead inbox is ${INBOX.handle ? 'waiting for folder access' : 'not connected'} in this Chrome, so WhatsApp leads are not being imported. <button class="btn primary" data-discovery="${INBOX.handle ? 'inboxAgain' : 'inboxConnect'}">${ic('key-round')} ${INBOX.handle ? 'Allow access again' : 'Connect the inbox folder'}</button> then choose <b>Allow on every visit</b>.`);
+    else if (!macOk && INBOX.last?.retry) msgs.push(`${INBOX.last.retry} inbox file${INBOX.last.retry === 1 ? '' : 's'} had a save that failed; ${INBOX.last.retry === 1 ? 'it stays' : 'they stay'} in the folder and will be tried again.`);
     let cu = null; try {cu = window.stageApp().auth().currentUser;} catch (err) {}
     const authReady = typeof STAGE_READY !== 'undefined' && STAGE_READY;
     if (authReady && !cu) msgs.push('The Facebook collector is signed out in this tab, so Facebook leads are not collected or copied to the desk. Open <b>Facebook leads</b> and sign in to the collector.');

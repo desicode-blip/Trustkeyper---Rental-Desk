@@ -25,3 +25,28 @@ One-time steps only Aman can do (Chrome and macOS only accept them from him):
 2. chrome://settings/performance > Always keep these sites active > add `rentaldesk.trustkeyper.com`.
 3. Allow notifications from Script Editor / osascript the first time macOS asks.
 Limits: nothing runs while the lid is closed or the Mac sleeps; it catches up within about 10 minutes of waking.
+
+## Background lead importer (no AI, no Chrome) — `inbox-importer/`
+A small Node program run by launchd (`com.trustkeyper.rentaldesk-importer`) at login and every 10 minutes.
+It reads GPT's `gpt-*.json` files in `~/RentalDesk-Inbox` (outside ~/Documents, so launchd may read it),
+applies the same rules as the desk page (phone needed, Hyderabad only, freshness, duplicate check),
+writes new leads to Firestore, moves finished files to `done/` (files that fail stay for a retry),
+and reports to `config/macImporter`. While it reports, the desk page's own Chrome importer stands aside
+and the red "Leads are not flowing in" bar stops asking for folder access. Log: `~/Library/Logs/rentaldesk-importer.log`.
+
+Needs a Firebase service-account key (trustkeyper-rental-desk > Project settings > Service accounts >
+Generate new private key) saved as `~/Library/Application Support/TrustKeyper/rentaldesk-importer-key.json`, chmod 600.
+Never commit the key.
+
+Install:
+```
+D="$HOME/Library/Application Support/TrustKeyper/inbox-importer"; mkdir -p "$D"
+cp scripts/mac/inbox-importer/importer.mjs scripts/mac/inbox-importer/package.json "$D/"
+(cd "$D" && npm install --omit=dev)
+sed -e "s#__HOME__#$HOME#g" -e "s#__NODE__#$(which node)#g" scripts/mac/inbox-importer/com.trustkeyper.rentaldesk-importer.plist > ~/Library/LaunchAgents/com.trustkeyper.rentaldesk-importer.plist
+plutil -lint ~/Library/LaunchAgents/com.trustkeyper.rentaldesk-importer.plist
+launchctl bootout gui/$(id -u)/com.trustkeyper.rentaldesk-importer 2>/dev/null
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trustkeyper.rentaldesk-importer.plist
+launchctl kickstart -k gui/$(id -u)/com.trustkeyper.rentaldesk-importer
+```
+Stop: `launchctl bootout gui/$(id -u)/com.trustkeyper.rentaldesk-importer`.

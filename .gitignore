@@ -3,3 +3,7 @@ node_modules/
 *.log
 .env*
 public/t/
+
+# Mac importer Firebase key — never commit
+*importer-key*.json
+scripts/mac/inbox-importer/node_modules/

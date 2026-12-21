@@ -1,0 +1,7 @@
+{
+  "name": "rentaldesk-inbox-importer",
+  "private": true,
+  "type": "module",
+  "main": "importer.mjs",
+  "dependencies": {"firebase-admin": "^12.7.0"}
+}

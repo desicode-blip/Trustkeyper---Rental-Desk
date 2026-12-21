@@ -4,7 +4,7 @@
 # Chrome + one Rental Desk tab (Facebook collector + imports into the live desk).
 # New in v2: notices when GPT's lead files are waiting but not being imported, and tells Aman with a Mac notification.
 URL="https://rentaldesk.trustkeyper.com/#discovery"
-INBOX="${RD_INBOX:-$HOME/Documents/RentalDesk-Inbox}"
+INBOX="${RD_INBOX:-$HOME/RentalDesk-Inbox}"
 STATE="$HOME/Library/Application Support/TrustKeyper"
 LOG="$HOME/Library/Logs/rentaldesk-keepalive.log"
 CODEX_APP="${CODEX_APP:-ChatGPT}"

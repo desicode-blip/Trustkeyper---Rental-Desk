@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.trustkeyper.rentaldesk-importer</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE__</string>
+    <string>__HOME__/Library/Application Support/TrustKeyper/inbox-importer/importer.mjs</string>
+  </array>
+  <key>WorkingDirectory</key><string>__HOME__/Library/Application Support/TrustKeyper/inbox-importer</string>
+  <!-- at login, every 10 minutes, and a missed interval runs as soon as the Mac wakes -->
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>600</integer>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/rentaldesk-importer.err</string>
+</dict>
+</plist>
