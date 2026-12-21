@@ -49,7 +49,7 @@ if [ -d "$INBOX" ]; then
     if [ ! -f "$stamp" ] || [ $(( $(date +%s) - $(stat -f %m "$stamp") )) -ge 7200 ]; then
       notify "$waiting lead file(s) are waiting to be imported. Open the Rental Desk tab and click Allow access again on the red bar."
       touch "$stamp"; log "ALERT: $waiting inbox file(s) not imported"
-      open -a "Google Chrome" "$URL"
+      open -a "Google Chrome"
     fi
   fi
 else
