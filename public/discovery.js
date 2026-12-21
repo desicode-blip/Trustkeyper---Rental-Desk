@@ -404,15 +404,19 @@
       redraw(); await inboxScan(true);
     } catch (err) {if (err.name !== 'AbortError') {D.error = 'Inbox folder: ' + err.message; redraw();}}
   }
-  function inboxLead(x, file) {
+  function inboxLead(x, file, fileTime) {
     const ph = typeof phone === 'function' ? phone(x.phone) : (String(x.phone || '').replace(/\D/g, '').slice(-10));
     if (!ph || !/^[6-9]\d{9}$/.test(String(ph).replace(/\D/g, '').slice(-10))) return {skip: 'no valid phone'};
     if (!['tenant', 'owner'].includes(x.kind)) return {skip: 'kind'};
     if (x.city && !/hyderabad|secunderabad|cyberabad/i.test(x.city)) return {skip: 'outside Hyderabad'};
     const F = D.fs || FS_DEF, t = Date.parse(x.postedAt || '');
-    if (F.maxAgeOn && t && t < Date.now() - Number(F.maxAgeDays || 7) * 864e5) return {skip: 'older than ' + F.maxAgeDays + ' days'};
+    if (F.maxAgeOn && t && t < (fileTime || Date.now()) - Number(F.maxAgeDays || 7) * 864e5) return {skip: 'older than ' + F.maxAgeDays + ' days'}; // counted from when the file was saved, so a backlog that waited for import is not dropped
     const digits = String(ph).replace(/\D/g, '').slice(-10);
-    if (S.leads.some(l => !l.deletedAt && String(l.phone || '').replace(/\D/g, '').slice(-10) === digits && l.kind === x.kind) || (x.sourceUrl && S.leads.some(l => l.sourceUrl === x.sourceUrl))) return {skip: 'already on the desk'};
+    const rent0 = String(x.rent || '').replace(/\D/g, ''), soc0 = String(x.society || '').trim().toLowerCase();
+    const samePhone = l => !l.deletedAt && l.kind === x.kind && String(l.phone || '').replace(/\D/g, '').slice(-10) === digits;
+    // Owners/brokers often post several homes from one number: only a home with the same society and rent is a duplicate (same rule as the Facebook import).
+    const dup = x.kind === 'owner' ? S.leads.some(l => samePhone(l) && String(l.society || '').trim().toLowerCase() === soc0 && String(l.amountText || '').replace(/\D/g, '') === rent0) : S.leads.some(samePhone);
+    if (dup || (x.sourceUrl && S.leads.some(l => l.sourceUrl === x.sourceUrl))) return {skip: 'already on the desk'};
     const l = newLead(x.kind);
     const req = [x.bhk, x.furnishing, x.kind === 'tenant' && x.moveIn ? 'move-in ' + x.moveIn : '', x.kind === 'owner' && x.availableFrom ? 'available ' + x.availableFrom : ''].filter(Boolean).join(' · ');
     const brokerText = /\b(broker|brokerage|commission|agent|realtor|consultant)\b/i.test(x.notes || '') && !/no brokerage|without broker|no broker/i.test(x.notes || '');
@@ -423,24 +427,44 @@
     return {lead: l};
   }
   async function inboxScan(manual) {
-    if (!INBOX.handle || !FB.admin || INBOX.busy) return;
-    INBOX.state = await INBOX.handle.queryPermission({mode: 'readwrite'}); if (INBOX.state !== 'granted') {redraw(); return;}
+    if (!FB.admin || INBOX.busy) return;
+    if (!INBOX.handle) {inboxHealth({state: 'none'}); return;}
+    INBOX.state = await INBOX.handle.queryPermission({mode: 'readwrite'}); if (INBOX.state !== 'granted') {inboxHealth({state: INBOX.state}); redraw(); return;}
     INBOX.busy = true; const sum = {files: 0, added: 0, skipped: 0, at: Date.now(), reasons: {}};
     try {
       const done = await INBOX.handle.getDirectoryHandle('done', {create: true});
       const files = []; for await (const [name, h] of INBOX.handle.entries()) if (h.kind === 'file' && /^gpt-.*\.json$/i.test(name)) files.push([name, h]);
       files.sort((a, b) => a[0].localeCompare(b[0]));
       for (const [name, h] of files) {
-        let rows = []; try {const j = JSON.parse(await (await h.getFile()).text()); rows = Array.isArray(j) ? j : (j.leads || []);} catch (err) {sum.reasons['bad file ' + name] = 1; continue;}
+        let rows = [], fileTime = 0; try {const fl = await h.getFile(); fileTime = fl.lastModified || 0; const j = JSON.parse(await fl.text()); rows = Array.isArray(j) ? j : (j.leads || []);} catch (err) {sum.reasons['bad file ' + name] = 1; sum.bad = (sum.bad || 0) + 1; continue;}
         sum.files++; const out = {file: name, importedAt: new Date().toISOString(), added: 0, skipped: []};
-        for (const x of rows.slice(0, 300)) {const r = inboxLead(x || {}, name); if (r.lead) {if (await writeLead(r.lead)) {out.added++; sum.added++;} else out.skipped.push([x.phone, 'write failed']);} else {out.skipped.push([x?.sourceUrl || x?.phone || '', r.skip]); sum.skipped++; sum.reasons[r.skip] = (sum.reasons[r.skip] || 0) + 1;}}
+        let failedWrites = 0;
+        for (const x of rows.slice(0, 300)) {const r = inboxLead(x || {}, name, fileTime); if (r.lead) {if (await writeLead(r.lead)) {out.added++; sum.added++;} else {failedWrites++; out.skipped.push([x.phone, 'write failed']);}} else {out.skipped.push([x?.sourceUrl || x?.phone || '', r.skip]); sum.skipped++; sum.reasons[r.skip] = (sum.reasons[r.skip] || 0) + 1;}}
+        // A save failed: leave the file in the inbox so the next scan retries it (rows already added are skipped as duplicates).
+        if (failedWrites) {sum.retry = (sum.retry || 0) + 1; sum.reasons['save failed, will retry'] = (sum.reasons['save failed, will retry'] || 0) + failedWrites; continue;}
         const copy = await done.getFileHandle(name, {create: true}); const w = await copy.createWritable(); await w.write(await (await h.getFile()).text()); await w.close();
         const rep = await done.getFileHandle(name.replace(/\.json$/i, '.result.json'), {create: true}); const w2 = await rep.createWritable(); await w2.write(JSON.stringify(out, null, 1)); await w2.close();
         await INBOX.handle.removeEntry(name);
       }
-      INBOX.last = sum; try {await fdb.doc('config/agentInbox').set({lastScan: sum.at, files: sum.files, added: sum.added, skipped: sum.skipped}, {merge: true});} catch (err) {}
-    } catch (err) {INBOX.last = {error: err.message, at: Date.now()};}
+      INBOX.last = sum; inboxHealth({state: 'granted', files: sum.files, added: sum.added, skipped: sum.skipped, retry: sum.retry || 0, ...(sum.files ? {lastImportAt: sum.at} : {})});
+    } catch (err) {INBOX.last = {error: err.message, at: Date.now()}; inboxHealth({state: 'error', error: String(err.message).slice(0, 200)});}
     INBOX.busy = false; redraw();
+  }
+  // ---- Health: every scan (even a skipped one) is recorded in config/agentInbox, and admins get a red bar on every page when imports stop ----
+  async function inboxHealth(patch) {INBOX.health = {...(INBOX.health || {}), ...patch, lastScan: Date.now()}; try {await fdb.doc('config/agentInbox').set({...patch, lastScan: Date.now(), by: FB.user?.email || ''}, {merge: true});} catch (err) {}}
+  function healthHtml() {
+    if (!FB.admin) return '';
+    inboxInit();
+    const msgs = [], hrs = x => Math.round((Date.now() - x) / 36e5);
+    if (INBOX.state !== 'granted') msgs.push(`ChatGPT lead inbox is ${INBOX.handle ? 'waiting for folder access' : 'not connected'} in this Chrome, so WhatsApp leads are not being imported. <button class="btn primary" data-discovery="${INBOX.handle ? 'inboxAgain' : 'inboxConnect'}">${ic('key-round')} ${INBOX.handle ? 'Allow access again' : 'Connect the inbox folder'}</button> then choose <b>Allow on every visit</b>.`);
+    else if (INBOX.last?.retry) msgs.push(`${INBOX.last.retry} inbox file${INBOX.last.retry === 1 ? '' : 's'} had a save that failed; ${INBOX.last.retry === 1 ? 'it stays' : 'they stay'} in the folder and will be tried again.`);
+    let cu = null; try {cu = window.stageApp().auth().currentUser;} catch (err) {}
+    const authReady = typeof STAGE_READY !== 'undefined' && STAGE_READY;
+    if (authReady && !cu) msgs.push('The Facebook collector is signed out in this tab, so Facebook leads are not collected or copied to the desk. Open <b>Facebook leads</b> and sign in to the collector.');
+    else if (!D.browserReady && D.autoRun) msgs.push('The Rental Desk Chrome extension is not connected in this tab, so the Facebook auto-run cannot start.');
+    const A = D.autoRun; if (A?.doneAt && A.ok === false && hrs(A.doneAt) < 24) msgs.push('Last Facebook auto-run had a problem: ' + e(A.error || 'unknown'));
+    if (A?.at && hrs(A.at) >= 12) msgs.push(`Facebook auto-run has not started for ${hrs(A.at)} hours. Keep a Rental Desk tab open in Chrome with the extension connected.`);
+    return msgs.length ? `<div class="fl-banner warn" role="alert" style="margin:0 0 12px">${ic('alert-triangle')} <span><b>Leads are not flowing in.</b> ${msgs.join(' ')}</span></div>` : '';
   }
   function inboxHtml() {
     inboxInit();
@@ -1502,5 +1526,5 @@
     }
   });
 
-  window.AreaDiscovery = {view, onRender, inboxInit: () => inboxInit(), releaseAgent: async loc => {const {location} = await call({action: 'resolve', location: loc}); try {const r = (await agentRequest('collect', location, 90000, {groups: []})).result || {}; if (r.sessionId) await agentRequest('pause', location, 15000, {sessionId: r.sessionId}); return 'paused ' + (r.sessionId || 'none');} catch (err) {return 'err ' + err.message;}}, groupsFor: loc => call({action: 'resolve', location: loc}).then(({location}) => call({action: 'facebookGroups', location})).then(r => (window.__groups = r.groups)), joinMany: (loc, urls, gap) => {joinMany(loc, urls, gap).then(r => (window.__join = r), err => (window.__join = {error: err.message})); return 'started';}, selectReadable: (loc, collect) => selectReadable(loc, collect).then(r => (window.__sel = r), err => (window.__sel = {error: err.message})) && 'started', bulkAssign: (plan, opts) => {bulkAssign(plan, opts).catch(err => {D.error = err.message; redraw();}); return 'started';}, state: () => ({bulk: D.bulk, busy: D.busy, browserBusy: D.browserBusy, browserNotice: D.browserNotice, queued: D.groupAddQueued})};
+  window.AreaDiscovery = {view, onRender, inboxInit: () => {inboxInit(); try {fsInit();} catch (err) {}}, healthHtml: () => {try {return healthHtml();} catch (err) {return '';}}, releaseAgent: async loc => {const {location} = await call({action: 'resolve', location: loc}); try {const r = (await agentRequest('collect', location, 90000, {groups: []})).result || {}; if (r.sessionId) await agentRequest('pause', location, 15000, {sessionId: r.sessionId}); return 'paused ' + (r.sessionId || 'none');} catch (err) {return 'err ' + err.message;}}, groupsFor: loc => call({action: 'resolve', location: loc}).then(({location}) => call({action: 'facebookGroups', location})).then(r => (window.__groups = r.groups)), joinMany: (loc, urls, gap) => {joinMany(loc, urls, gap).then(r => (window.__join = r), err => (window.__join = {error: err.message})); return 'started';}, selectReadable: (loc, collect) => selectReadable(loc, collect).then(r => (window.__sel = r), err => (window.__sel = {error: err.message})) && 'started', bulkAssign: (plan, opts) => {bulkAssign(plan, opts).catch(err => {D.error = err.message; redraw();}); return 'started';}, state: () => ({bulk: D.bulk, busy: D.busy, browserBusy: D.browserBusy, browserNotice: D.browserNotice, queued: D.groupAddQueued})};
 })();

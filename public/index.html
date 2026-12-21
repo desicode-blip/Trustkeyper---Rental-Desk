@@ -1015,6 +1015,7 @@ function render(force){
  else if(S.view==='discovery'&&FB.admin&&!S.viewAs)m.innerHTML=collectorGate()||window.AreaDiscovery.view();
  else m.innerHTML=listView(c);
  if(S.viewAs||billBanner())m.insertAdjacentHTML('afterbegin',viewAsBar()+billBanner());
+ if(S.loaded&&FB.admin&&!S.viewAs)m.insertAdjacentHTML('afterbegin',window.AreaDiscovery?.healthHtml?.()||'');
  if(S.loaded)m.insertAdjacentHTML('afterbegin',uiBar());
  renderLayer();
  fixIcons();
