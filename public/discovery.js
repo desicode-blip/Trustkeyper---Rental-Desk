@@ -416,8 +416,9 @@
     const rent0 = String(x.rent || '').replace(/\D/g, ''), soc0 = String(x.society || '').trim().toLowerCase();
     const samePhone = l => !l.deletedAt && l.kind === x.kind && String(l.phone || '').replace(/\D/g, '').slice(-10) === digits;
     // Owners/brokers often post several homes from one number: only a home with the same society and rent is a duplicate (same rule as the Facebook import).
-    const dup = x.kind === 'owner' ? S.leads.some(l => samePhone(l) && String(l.society || '').trim().toLowerCase() === soc0 && String(l.amountText || '').replace(/\D/g, '') === rent0) : S.leads.some(samePhone);
-    if (dup || (x.sourceUrl && S.leads.some(l => l.sourceUrl === x.sourceUrl))) return {skip: 'already on the desk'};
+    const dup = x.kind === 'owner' ? S.leads.find(l => samePhone(l) && String(l.society || '').trim().toLowerCase() === soc0 && String(l.amountText || '').replace(/\D/g, '') === rent0) : S.leads.find(samePhone);
+    const same = dup || (x.sourceUrl && S.leads.find(l => !l.deletedAt && l.sourceUrl === x.sourceUrl));
+    if (same) return {skip: 'already on the desk', repost: same, when: t ? new Date(t).toISOString() : new Date(fileTime || Date.now()).toISOString()};
     const l = newLead(x.kind);
     const req = [x.bhk, x.furnishing, x.kind === 'tenant' && x.moveIn ? 'move-in ' + x.moveIn : '', x.kind === 'owner' && x.availableFrom ? 'available ' + x.availableFrom : ''].filter(Boolean).join(' · ');
     const brokerText = /\b(broker|brokerage|commission|agent|realtor|consultant)\b/i.test(x.notes || '') && !/no brokerage|without broker|no broker/i.test(x.notes || '');
@@ -441,7 +442,7 @@
         let rows = [], fileTime = 0; try {const fl = await h.getFile(); fileTime = fl.lastModified || 0; const j = JSON.parse(await fl.text()); rows = Array.isArray(j) ? j : (j.leads || []);} catch (err) {sum.reasons['bad file ' + name] = 1; sum.bad = (sum.bad || 0) + 1; continue;}
         sum.files++; const out = {file: name, importedAt: new Date().toISOString(), added: 0, skipped: []};
         let failedWrites = 0;
-        for (const x of rows.slice(0, 300)) {const r = inboxLead(x || {}, name, fileTime); if (r.lead) {if (await writeLead(r.lead)) {out.added++; sum.added++;} else {failedWrites++; out.skipped.push([x.phone, 'write failed']);}} else {out.skipped.push([x?.sourceUrl || x?.phone || '', r.skip]); sum.skipped++; sum.reasons[r.skip] = (sum.reasons[r.skip] || 0) + 1;}}
+        for (const x of rows.slice(0, 300)) {const r = inboxLead(x || {}, name, fileTime); if (r.lead) {if (await writeLead(r.lead)) {out.added++; sum.added++;} else {failedWrites++; out.skipped.push([x.phone, 'write failed']);}} else {if (r.repost && await window.deskBumpRepost?.(r.repost, r.when)) {out.reposted = (out.reposted || 0) + 1; sum.reposted = (sum.reposted || 0) + 1;} out.skipped.push([x?.sourceUrl || x?.phone || '', r.skip]); sum.skipped++; sum.reasons[r.skip] = (sum.reasons[r.skip] || 0) + 1;}}
         // A save failed: leave the file in the inbox so the next scan retries it (rows already added are skipped as duplicates).
         if (failedWrites) {sum.retry = (sum.retry || 0) + 1; sum.reasons['save failed, will retry'] = (sum.reasons['save failed, will retry'] || 0) + failedWrites; continue;}
         const copy = await done.getFileHandle(name, {create: true}); const w = await copy.createWritable(); await w.write(await (await h.getFile()).text()); await w.close();
