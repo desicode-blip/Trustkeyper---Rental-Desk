@@ -92,6 +92,9 @@ select.filter{background:var(--surface);border:1px solid var(--line);border-radi
 .who{flex:1;min-width:0}
 .namerow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .namerow h3{margin:0;font-family:var(--display);font-size:19px}
+.namerow h3[data-namebox]{min-width:0;max-width:100%}
+.namebtn{font:inherit;color:inherit;letter-spacing:inherit;text-align:left;background:none;border:0;border-radius:6px;padding:2px 4px;margin:-2px -4px;cursor:text;overflow-wrap:anywhere}.namebtn svg{width:14px;height:14px;margin-left:6px;color:var(--accent);vertical-align:-1px}.namebtn:hover{background:var(--accent-soft)}
+.nameinp{font:inherit;color:inherit;letter-spacing:inherit;width:280px;max-width:100%;box-sizing:border-box;padding:1px 8px;margin:-1px 0 1px -4px;border:1px solid var(--accent);border-radius:6px;background:var(--surface)}.nameinp:focus,.nameinp:focus-visible{outline:none;box-shadow:0 0 0 1px var(--accent)}
 .tag{font-size:12px;font-weight:700;border-radius:999px;padding:2px 9px;background:var(--grey-soft);color:var(--muted)}
 .tag.tenant{background:var(--blue-soft);color:var(--blue)}
 .tag.owner{background:var(--accent-soft);color:var(--accent)}
@@ -1313,6 +1316,24 @@ function essHtml(l){
  const m=merged(l),p=prepare(m),owner=m.kind==='owner',id=esc(l.id);
  return `<div class="ess" data-ess="${id}"><strong>${esc(p.phone||'Phone needed')}</strong><span>${p.scope==='room'?'Private room':p.scope==='shared'?'Shared room':esc(m.requirement||'Home type to confirm')}</span><span class="essrent">${owner?esc(propertyRentLabel(m))+(m.rentNegotiable==='yes'?' · negotiable':''):(p.amount?'Up to '+rupees.format(p.amount)+' budget':'Budget not stated')}<button type="button" class="penbtn" data-act="editrent" data-id="${id}" aria-label="Edit ${owner?'rent':'budget'}" title="Edit ${owner?'rent':'budget'}">${icon('pencil')}</button></span></div>`;
 }
+/* The name in the card heading can be edited in place. It shares the draft with the name box in Mandatory fields, so typing in one shows in the other at once. */
+function nameHtml(l){
+ const id=esc(l.id),name=String(draftOf(l).details.name??'').trim(),lab=l.kind==='owner'?'Owner name':'Tenant name';
+ if(S.nameEdit?.id===l.id)return `<input id="hn-${docKey(l.id)}" class="nameinp" data-field="name" data-headname="1" data-lead="${id}" type="text" autocomplete="off" enterkeyhint="done" placeholder="${lab}" aria-label="${lab}" value="${esc(draftOf(l).details.name??'')}">`;
+ return `<button type="button" class="namebtn" data-act="editname" data-id="${id}" title="Edit name"><span class="${name?'nodict':''}">${esc(name||lab+' not stated')}</span>${icon('pencil')}</button>`;
+}
+function paintName(l){document.querySelectorAll(`[data-namebox="${CSS.escape(l.id)}"]`).forEach(h=>{h.innerHTML=nameHtml(l);});fixIcons();}
+function syncName(l,from){
+ const v=draftOf(l).details.name??'',has=!!String(v).trim();
+ document.querySelectorAll(`input[data-field="name"][data-lead="${CSS.escape(l.id)}"]`).forEach(i=>{if(i===from)return;i.value=v;const f=i.closest('.field');if(!f)return;f.classList.toggle('ok',has);if(has){f.classList.remove('l1miss','invalid');f.querySelector(':scope > .err')?.remove();}else if(f.querySelector('.must-mark'))f.classList.add('l1miss');});
+ document.querySelectorAll(`[data-nametitle="${CSS.escape(l.id)}"]`).forEach(h=>{h.textContent=String(v).trim()||'Tenant';});
+ if(!from?.dataset.headname)paintName(l);
+}
+function endNameEdit(){const e=S.nameEdit;if(!e)return;S.nameEdit=null;const l=S.byId.get(e.id);if(l)paintName(l);}
+document.addEventListener('focusout',ev=>{if(!ev.target.dataset?.headname)return;const id=ev.target.dataset.lead;setTimeout(()=>{const a=document.activeElement;if(a?.dataset?.headname&&a.dataset.lead===id)return;if(S.nameEdit?.id===id)endNameEdit();},0);});
+document.addEventListener('keydown',ev=>{const t=ev.target;if(!t.dataset?.headname||ev.isComposing||(ev.key!=='Enter'&&ev.key!=='Escape'))return;ev.preventDefault();ev.stopPropagation();
+ if(ev.key==='Escape'&&S.nameEdit){t.value=S.nameEdit.was;t.dispatchEvent(new Event('input',{bubbles:true}));}
+ t.blur();},true);
 function refreshEss(id){const el=document.querySelector(`[data-ess="${CSS.escape(id)}"]`);const l=S.byId.get(id);if(!el||!l)return;const t=document.createElement('div');t.innerHTML=essHtml(l);el.replaceWith(t.firstElementChild);fixIcons();}
 const maskName=e=>{const p=(S.profiles?.[e]?.name)||String(e).split('@')[0];const w=String(p).split(/\s+/)[0];return w.length<3?w[0]+'**':w[0]+'*'.repeat(Math.min(5,w.length-2))+w[w.length-1];};
 function movedStub(l){return `<article class="card closed collapsed" data-card="${esc(l.id)}"><div class="cardmain"><div class="hdwrap"><div class="hdleft"><h3>${esc(l.name||(l.kind==='owner'?'Owner':'Tenant'))} <span class="tag">Cancelled</span></h3><p class="place">${icon('arrow-right-left')}After your call this lead was given to the person for its area${l.closedAt?' · '+shownDate(l.closedAt):''}. Nothing more to do here.</p></div></div></div></article>`;}
@@ -1348,7 +1369,7 @@ function card(l,{opts,num,queue,pairMode,serial}={}){if(l.movedAway)return moved
  const callErr=S.attempt['call:'+l.id]?new Set(callCompletionErrors(merged(l))):new Set();
  const hist=discussionEntries(l);
  const top=`<div class="cardtop">${num?`<span class="num" aria-label="Match ${num}">${num}</span>`:serial?`<span class="num serial" aria-label="Record ${serial}">${serial}</span>`:''}
-  <div class="who"><div class="namerow"><h3>${esc(owner?(l.name||'Owner name not stated'):(l.name||'Tenant name not stated'))}</h3><span class="tag ${isBroker(l)?'broker':owner?'owner':'tenant'}">${role}</span>${BL.badge(l)}${isGolden(l)?`<span class="tag goldtag">${icon('star')}Golden lead</span>`:''}${l.status==='closed'?`<span class="tag closedtag">${icon('archive')}${esc(leadClosureLabel(l))}</span>`:''}</div>
+  <div class="who"><div class="namerow"><h3 data-namebox="${id}">${nameHtml(l)}</h3><span class="tag ${isBroker(l)?'broker':owner?'owner':'tenant'}">${role}</span>${BL.badge(l)}${isGolden(l)?`<span class="tag goldtag">${icon('star')}Golden lead</span>`:''}${l.status==='closed'?`<span class="tag closedtag">${icon('archive')}${esc(leadClosureLabel(l))}</span>`:''}</div>
   <div class="place">${esc(l.society||(owner?'Society not stated':'Preferred area not stated'))}${l.unit?' · Flat '+esc(l.unit):''}</div>
   <div class="added">${esc(leadAddedStamp(l))}${(()=>{const me=String(FB.user?.email||'').toLowerCase();const o=(l.calledBy||[]).map(x=>String(x).toLowerCase()).filter(x=>x!==me);return o.length?` · Earlier called by ${o.map(x=>esc(maskName(x))).join(', ')}`:'';})()}</div></div></div>`;
  const isSent=st==='ready';const stateHtml=`<div class="stcol">${phone(l.phone)&&l.status!=='closed'?`<button class="btn callbtn" data-act="callwith" data-id="${id}">${icon('phone-call')}Call</button>`:''}${isSent?`<button type="button" class="state ready chipbtn" data-act="gomatch" data-id="${id}" title="Open in Matches">${icon('circle-check')}${esc(stLabel)}${icon('chevron-right')}</button>`:`<span class="state ${st}">${st==='filled'?icon('circle-check'):st==='paused'?icon('pause'):''}${stLabel}</span>`}${sendAvail?`<button class="btn primary" data-act="send" data-id="${id}">${icon('send')}Send for matching</button>`:isSent?`<button class="btn" data-act="refreshmatch" data-id="${id}">${icon('refresh-cw')}Refresh matches</button>`:''}</div>`;
@@ -1560,7 +1581,7 @@ function renderLayer(){
  if(S.modal?.type==='callwith')h+=callWithHtml();
  if(S.modal?.type==='pay')h+=payHtml();
  if(S.modal?.type==='wa')h+=waShareHtml();
- if(S.modal?.type==='leadpop'){const l=S.byId.get(S.modal.id);if(l){const own=l.kind==='owner';h+=`<div class="overlay"><section class="modal leadpop" role="dialog" aria-modal="true" aria-label="${own?'Property':'Lead'} details"><div class="mhead stick"><div><h2>${esc(own?homeName(l):(l.name||'Tenant'))}</h2><p class="place">${own?'Property':'Tenant'} details · changes save as you go</p></div><div class="row"><button class="btn link" data-act="lpfull" data-id="${esc(l.id)}">${icon('arrow-up-right')}Open in ${own?'Properties':'Tenants'}</button><button class="btn" data-act="closemodal" aria-label="Close">${icon('x')}Close</button></div></div>${card(l,{})}</section></div>`;}}
+ if(S.modal?.type==='leadpop'){const l=S.byId.get(S.modal.id);if(l){const own=l.kind==='owner';h+=`<div class="overlay"><section class="modal leadpop" role="dialog" aria-modal="true" aria-label="${own?'Property':'Lead'} details"><div class="mhead stick"><div><h2 ${own?'':`data-nametitle="${esc(l.id)}"`}>${esc(own?homeName(l):(merged(l).name||'Tenant'))}</h2><p class="place">${own?'Property':'Tenant'} details · changes save as you go</p></div><div class="row"><button class="btn link" data-act="lpfull" data-id="${esc(l.id)}">${icon('arrow-up-right')}Open in ${own?'Properties':'Tenants'}</button><button class="btn" data-act="closemodal" aria-label="Close">${icon('x')}Close</button></div></div>${card(l,{})}</section></div>`;}}
  if(S.modal?.type==='addhome')h+=addHomeHtml();
  if(S.modal?.type==='mremove')h+=removeHomeHtml();
  if(S.modal?.type==='deal')h+=dealHtml();
@@ -1935,6 +1956,7 @@ document.addEventListener('click',async e=>{
   setTimeout(()=>savePhotos(l.id,list),520);return;}
  if(act==='photodel'){const list=[...(l.photoList||[])];const [p]=list.splice(+b.dataset.i,1);if(p){await savePhotos(l.id,list);try{const a=await claude.use('assets');if(a&&p.id)await a.delete(p.id);}catch(e){}}return;}
  if(act==='photodrive'){importDrivePhotos(l);return;}
+ if(act==='editname'){const box=b.closest('[data-namebox]');if(!l||!box)return;endNameEdit();S.nameEdit={id:l.id,was:draftOf(l).details.name??''};box.innerHTML=nameHtml(l);const i=box.querySelector('input');i.focus({preventScroll:true});i.setSelectionRange(i.value.length,i.value.length);return;}
  if(act==='editrent'){const card=b.closest('[data-card]');const tgt=(card&&card.querySelector(l.kind==='owner'?'[data-money="amountText"]':'[data-field="amountText"]'));const head=card&&card.querySelector('[id^="rent-"]');(head||tgt)?.scrollIntoView({behavior:'smooth',block:'center'});if(tgt)setTimeout(()=>{tgt.focus({preventScroll:true});tgt.closest('.field')?.classList.add('flash');setTimeout(()=>tgt.closest('.field')?.classList.remove('flash'),1400);},450);return;}
  if(act==='gone'){await closeLead(l,l.kind==='owner'?'unavailable':'tenant-gone',{inMatches:S.view==='matches'});return;}
  if(act==='survey'){S.modal2={type:'survey',id:l.id};render(true);return;}
@@ -2516,6 +2538,7 @@ document.addEventListener('input',e=>{
  if(t.dataset.note==='followup')d.followup=t.value;
  if(t.dataset.note==='followupNote')d.followupNote=t.value;
  if(t.dataset.note==='review')d.review=t.value;
+ if(t.dataset.field==='name')syncName(l,t);
  queueSave(l);refreshEss(l.id);
  const card=t.closest('[data-card]');
  if(card){const save=card.querySelector('[data-act="save"]');if(save)save.disabled=!changedFlags(l).details&&!changedFlags(l).review&&!changedFlags(l).discussion&&!changedFlags(l).followup;const ns=card.querySelector('[data-act="notes"]');if(ns){const c=changedFlags(l);ns.disabled=!(c.discussion||c.followup);}const rv=card.querySelector('[data-act="review"]');if(rv)rv.disabled=!changedFlags(l).review;}
