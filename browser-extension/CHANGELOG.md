@@ -2,6 +2,13 @@
 
 Baseline: Ajay's handoff build of the *Rental Desk Browser Collector* (`TrustKeyper-Collector-Handoff-2026-11-28`), which only allowed the collector's staging site (`trustkeyper-rental-staging.web.app`).
 
+## 0.4.9 — 23 Dec 2026
+
+**Quiet mode during the desk's twice-daily auto-run.**
+- Chrome crashed 72 times since November; 61 crash reports name the Careerflow extension (its job-site tracker trips a Chrome safety check and Chrome aborts, closing the desk tab mid-run).
+- New action `quiet` (permissions `management`, `alarms`): `on` switches off enabled extensions matching Careerflow and remembers them; `off` switches back on only those. Safety: an alarm restores them after 45 min, and so does a Chrome restart.
+- Desk (`discovery.js`): auto-run is now twice a day, 9:00 AM and an evening hour (default 6 PM, Setup), wraps each run in quiet on/off, and catches up as soon as Chrome is back.
+
 ## 0.4.8 — 4 Dec 2026
 
 **A stuck operation no longer blocks every later run.**

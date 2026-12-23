@@ -197,6 +197,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (!deskOrigins.has(origin)) return false;
   // Lets the desk apply an updated extension from disk without opening chrome://extensions.
   if (message.action === 'reloadAgent') {respond({result: {reloading: true}}); setTimeout(() => chrome.runtime.reload(), 300); return false;}
+  if (message.action === 'quiet') {setQuiet(message.on === true).then(result => respond({result})).catch(error => respond({error: error.message})); return true;}
   if (message.action === 'ping') {respond({ready: true, version: rentalDeskConfig.version, features: ['broad_search', 'batches', 'group_membership', 'saved_queue', 'group_keywords', 'post_keywords', 'fresh_days']}); return false;}
   if (['collect', 'continue', 'ack', 'pause', 'discoverGroups', 'ackDiscovery'].includes(message.action) && !/^[a-f0-9]{32}$/.test(message.scope || '')) {
     respond({error: 'Refresh the staging page to activate the acknowledged queue protocol before collecting.'}); return false;
@@ -306,3 +307,27 @@ chrome.runtime.onInstalled.addListener(async () => {
     for (const t of tabs) await chrome.scripting.executeScript({target: {tabId: t.id}, files: ['config.js', 'bridge.js']}).catch(() => {});
   } catch (e) {}
 });
+
+// Quiet mode (0.4.9): while the desk's twice-daily auto-run collects, extensions that are known to crash Chrome are switched
+// off and switched back on afterwards. Careerflow's job-site tracker made Chrome abort itself in 61 of 72 crash reports
+// (Nov-Dec 2026), taking the desk tab and the run with it. Only extensions this one switched off are switched back on.
+// If the desk never says "done" (tab closed, Chrome crashed), an alarm turns them back on after 45 minutes, and so does a restart.
+const QUIET_NAMES = [/careerflow/i];
+async function setQuiet(on) {
+  const {quietIds = []} = await chrome.storage.local.get('quietIds');
+  if (on) {
+    const all = await chrome.management.getAll();
+    const ids = all.filter(x => x.id !== chrome.runtime.id && x.enabled && x.type === 'extension' && QUIET_NAMES.some(r => r.test(x.name))).map(x => x.id);
+    for (const id of ids) await chrome.management.setEnabled(id, false).catch(() => {});
+    const keep = [...new Set([...quietIds, ...ids])];
+    await chrome.storage.local.set({quietIds: keep});
+    await chrome.alarms.create('quietRestore', {delayInMinutes: 45});
+    return {off: keep.length};
+  }
+  for (const id of quietIds) await chrome.management.setEnabled(id, true).catch(() => {});
+  await chrome.storage.local.set({quietIds: []});
+  await chrome.alarms.clear('quietRestore');
+  return {on: quietIds.length};
+}
+chrome.alarms.onAlarm.addListener(a => {if (a.name === 'quietRestore') setQuiet(false).catch(() => {});});
+chrome.runtime.onStartup.addListener(() => {setQuiet(false).catch(() => {});});

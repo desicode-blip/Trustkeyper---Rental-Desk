@@ -1,12 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Rental Desk Browser Collector",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "description": "Discover rental groups, request selected group memberships and collect visible rental posts after access is confirmed.",
   "permissions": [
     "scripting",
     "tabs",
-    "storage"
+    "storage",
+    "management",
+    "alarms"
   ],
   "host_permissions": [
     "https://www.facebook.com/*",
