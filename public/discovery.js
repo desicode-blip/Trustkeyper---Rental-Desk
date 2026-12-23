@@ -311,12 +311,18 @@
   async function autoTick() {
     const F = D.fs || FS_DEF; if (!F.autoOn || !FB.admin || D.busy || D.browserBusy || D.bulk?.running || !D.browserReady || D.extStale) return;
     let user = null; try {user = window.stageApp().auth().currentUser;} catch (err) {} if (!user) return;
-    const h = new Date().getHours() + new Date().getMinutes() / 60; if (h >= 8.75 && h < 10) return; // leave the 9:00 AM daily run alone
-    const every = Math.max(1, Number(F.autoHours) || 3) * 3600000;
-    let last = 0, lastOk = true; try {const A = (await fdb.doc('config/fbAutoRun').get()).data() || {}; last = A.at || 0; lastOk = A.ok !== false || !A.doneAt;} catch (err) {}
-    // a failed run is retried after 30 minutes, not after the full gap
-    if (Date.now() - last < (lastOk ? every : 30 * 60000)) return;
-    try {await fdb.doc('config/fbAutoRun').set({at: Date.now(), by: FB.user?.email || ''});} catch (err) {return;}
+    const every = Math.max(1, Number(F.autoHours) || 3) * 3600000, nine = new Date(); nine.setHours(9, 0, 0, 0);
+    let last = 0, lastOk = true, okAt = 0, err0 = '', unfinished = false; try {const A = (await fdb.doc('config/fbAutoRun').get()).data() || {}; last = A.at || 0; lastOk = A.ok !== false || !A.doneAt; okAt = A.okAt || (A.ok && A.doneAt) || 0; err0 = A.error || ''; unfinished = !!last && (A.doneAt || 0) < last;} catch (err) {}
+    // The 9:00 AM daily run: this timer IS the daily run. From 9:00 on, if no run has finished well since 9:00 today, it is due now
+    // (so a closed lid, a sleeping Mac or a Chrome restart only delays it until Chrome and this tab are back).
+    const dailyDue = Date.now() >= nine.getTime() && okAt < nine.getTime();
+    // A failed run is retried soon: after 5 minutes when the browser agent simply did not answer (usually Chrome had just
+    // restarted or crashed), otherwise after 30 minutes. A run that is still marked started but never finished (tab closed
+    // or Chrome crashed mid-run) counts as failed after 20 minutes.
+    const retryGap = /did not respond|took too long|not responding/i.test(err0) ? 5 * 60000 : 30 * 60000;
+    const gap = unfinished ? 20 * 60000 : !lastOk ? retryGap : dailyDue ? 0 : every;
+    if (Date.now() - last < gap) return;
+    try {await fdb.doc('config/fbAutoRun').set({at: Date.now(), by: FB.user?.email || '', ...(okAt ? {okAt} : {})});} catch (err) {return;}
     D.autoNote = 'Auto-run started ' + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'});
     if (!D.catalog) await loadCatalog();
     let failed = '';
@@ -324,7 +330,7 @@
       if (D.busy || D.browserBusy) break;
       try {const groups = (await call({action: 'facebookGroups', location: w.location})).groups.filter(g => g.selected).map(g => ({url: g.url, name: g.name})); D.browserNotice = ''; await collectInBrowser(w.location, groups, {backfill: queueCapable()}); if (/^Facebook browser collection:/.test(D.browserNotice || '')) failed = failed || D.browserNotice.replace(/^Facebook browser collection:\s*/, '');} catch (err) {failed = failed || err.message; D.autoNote = 'Auto-run: ' + err.message;}
     }
-    try {await fdb.doc('config/fbAutoRun').set({doneAt: Date.now(), ok: !failed, error: failed ? String(failed).slice(0, 200) : ''}, {merge: true});} catch (err) {}
+    try {await fdb.doc('config/fbAutoRun').set({doneAt: Date.now(), ok: !failed, error: failed ? String(failed).slice(0, 200) : '', ...(failed ? {} : {okAt: Date.now()})}, {merge: true});} catch (err) {}
     D.autoNote = (failed ? 'Last auto-run had a problem ' : 'Last auto-run finished ') + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'}); redraw();
   }
 
@@ -349,7 +355,8 @@
     if (now < nine) return {tone: 'ok', text: `${on.length} active · next today 9:00 AM`};
     const ran = on.map(w => w.lastRun?.startedAt).filter(isToday).sort().pop();
     const A = D.autoRun || {};
-    if (ran || (isToday(A.doneAt) && A.ok)) return {tone: 'ok', text: `${on.length} active · ran today ${t(ran || A.doneAt)} · next tomorrow 9:00 AM`, ranToday: true};
+    const okT = A.okAt || (A.ok && A.doneAt);
+    if (ran || isToday(okT)) return {tone: 'ok', text: `${on.length} active · ran today ${t(ran || okT)} · next tomorrow 9:00 AM`, ranToday: true};
     if (isToday(A.doneAt) && !A.ok) return {tone: 'bad', text: `Missed 9:00 AM · catch-up failed at ${t(A.doneAt)}`, missed: true, failed: A.error || ''};
     if (isToday(A.at) && D.browserBusy) return {tone: 'warn', text: `Missed 9:00 AM · catching up since ${t(A.at)}`, missed: true};
     return {tone: 'warn', text: `Missed 9:00 AM · ${(D.fs || FS_DEF).autoOn ? 'catches up while this tab is open' : 'auto-run is off'}`, missed: true};
@@ -358,7 +365,7 @@
     const F = D.fs || FS_DEF;
     return `<section class="panel fl-panel"><h2>${ic('sliders-horizontal')} Collection rules</h2>
       <div class="fl-rule"><label class="fl-switch"><input type="checkbox" data-fs="maxAgeOn" ${F.maxAgeOn ? 'checked' : ''}><span></span></label><div><b>Only fresh leads</b><small>The Chrome extension drops posts made more than this many days before the day they are collected; the desk applies the same rule when importing. Newest first.</small></div><label class="fl-num"><input type="number" min="1" max="60" data-fs="maxAgeDays" value="${e(F.maxAgeDays)}" ${F.maxAgeOn ? '' : 'disabled'}> days</label></div>
-      <div class="fl-rule"><label class="fl-switch"><input type="checkbox" data-fs="autoOn" ${F.autoOn ? 'checked' : ''}><span></span></label><div><b>Auto-run while this tab is open</b><small>Collects all active schedules again every few hours. Free: runs in your Chrome, no AI credits. Skips 8:45–10:00 AM so the 9:00 AM daily run is not repeated.</small></div><label class="fl-num">every <input type="number" min="1" max="24" data-fs="autoHours" value="${e(F.autoHours)}" ${F.autoOn ? '' : 'disabled'}> h</label></div>
+      <div class="fl-rule"><label class="fl-switch"><input type="checkbox" data-fs="autoOn" ${F.autoOn ? 'checked' : ''}><span></span></label><div><b>Auto-run while this tab is open</b><small>Collects all active schedules again every few hours. Free: runs in your Chrome, no AI credits. The 9:00 AM daily run starts from here too, and catches up as soon as Chrome is back if the Mac was asleep.</small></div><label class="fl-num">every <input type="number" min="1" max="24" data-fs="autoHours" value="${e(F.autoHours)}" ${F.autoOn ? '' : 'disabled'}> h</label></div>
       ${D.autoNote ? `<p class="fl-note">${ic('clock')} ${e(D.autoNote)}</p>` : ''}</section>`;
   }
   // Send join requests for many groups (explicitly authorised by an admin). Groups that ask questions are left open in Chrome tabs.
@@ -468,7 +475,7 @@
     const authReady = typeof STAGE_READY !== 'undefined' && STAGE_READY;
     if (authReady && !cu) msgs.push('The Facebook collector is signed out in this tab, so Facebook leads are not collected or copied to the desk. Open <b>Facebook leads</b> and sign in to the collector.');
     else if (!D.browserReady && D.autoRun) msgs.push('The Rental Desk Chrome extension is not connected in this tab, so the Facebook auto-run cannot start.');
-    const A = D.autoRun; if (A?.doneAt && A.ok === false && hrs(A.doneAt) < 24) msgs.push('Last Facebook auto-run had a problem: ' + e(A.error || 'unknown'));
+    const A = D.autoRun; if (A?.doneAt && A.ok === false && hrs(A.doneAt) < 24) msgs.push(/did not respond/i.test(A.error || '') ? 'The last Facebook auto-run was cut off (Chrome restarted or crashed during it). It tries again by itself in about 5 minutes.' : 'Last Facebook auto-run had a problem: ' + e(A.error || 'unknown'));
     if (A?.at && hrs(A.at) >= 12) msgs.push(`Facebook auto-run has not started for ${hrs(A.at)} hours. Keep a Rental Desk tab open in Chrome with the extension connected.`);
     return msgs.length ? `<div class="fl-banner warn" role="alert" style="margin:0 0 12px">${ic('alert-triangle')} <span><b>Leads are not flowing in.</b> ${msgs.join(' ')}</span></div>` : '';
   }
@@ -1107,7 +1114,7 @@
       ${D.watchNotice ? `<p role="status">${e(D.watchNotice)}</p>` : ''}
       ${list.length ? `<div class="sch-list">${list.map(w => `<div class="sch-item ${w.enabled ? '' : 'off'}">
         <span class="sch-num">#${M.nums[w.id] || '–'}</span>
-        <div class="sch-main"><div class="row"><b>${e(locationLabel(w.location))}</b><span class="sch-tag ${w.enabled ? 'on' : 'off'}">${w.enabled ? ic('clock') + ' Daily · 9:00 AM' : ic('pause') + ' Paused'}</span>${w.enabled && new Date().getHours() >= 9 && !(w.lastRun?.startedAt && new Date(w.lastRun.startedAt).toDateString() === new Date().toDateString()) && !(D.autoRun?.ok && D.autoRun?.doneAt && new Date(D.autoRun.doneAt).toDateString() === new Date().toDateString()) ? `<span class="sch-tag missed">${ic('calendar-x')} Missed today</span>` : ''}</div>
+        <div class="sch-main"><div class="row"><b>${e(locationLabel(w.location))}</b><span class="sch-tag ${w.enabled ? 'on' : 'off'}">${w.enabled ? ic('clock') + ' Daily · 9:00 AM' : ic('pause') + ' Paused'}</span>${w.enabled && new Date().getHours() >= 9 && !(w.lastRun?.startedAt && new Date(w.lastRun.startedAt).toDateString() === new Date().toDateString()) && !((D.autoRun?.okAt || (D.autoRun?.ok && D.autoRun?.doneAt)) && new Date(D.autoRun.okAt || D.autoRun.doneAt).toDateString() === new Date().toDateString()) ? `<span class="sch-tag missed">${ic('calendar-x')} Missed today</span>` : ''}</div>
           <p class="place">${w.sources.map(label).map(e).join(' · ')}</p>
           ${w.lastRun ? `<p class="place">Last run ${e(timestamp(w.lastRun.startedAt))} · ${e(status(w.lastRun.status))}${w.sources.includes('facebook') && w.lastRun.finishedAt ? ` · ${w.lastRun.created || 0} new, ${w.lastRun.updated || 0} refreshed` : ''}</p>` : '<p class="place">Waiting for its first run.</p>'}</div>
         <div class="sch-acts"><button class="btn sch-view" data-discovery="watchOpen" data-id="${e(w.id)}" ${disabled}>${ic('eye')} View area</button><button class="btn ${w.enabled ? 'sch-pause' : 'sch-resume'}" data-discovery="watchToggle" data-id="${e(w.id)}" ${disabled}>${w.enabled ? ic('pause') + ' Pause' : ic('play') + ' Resume'}</button><button class="btn sch-del ${D.schDelArm === w.id ? 'armed' : ''}" data-discovery="schDelete" data-id="${e(w.id)}" ${disabled}>${ic('trash-2')} ${D.schDelArm === w.id ? 'Confirm delete' : 'Delete'}</button></div>
@@ -1207,14 +1214,14 @@
     const other = w => w.sources.filter(x => x !== 'facebook').map(label);
     const R = todayRun(list), F = D.fs || FS_DEF;
     return `<section class="panel fl-panel"><div class="row sch-headrow"><div><h2>${ic('search')} Your searches (${list.length})</h2><p class="place">Each search runs every day at 9:00 AM and again every ${e(F.autoHours)} h while a desk tab is open. Only leads from the last ${e(F.maxAgeDays)} days with a phone number are added. <button class="btn link" data-discovery="tab" data-tab="setup">Change</button></p></div><span class="grow"></span><button class="btn" data-discovery="watchRun" ${dis}>${ic('play')} Run all now</button><button class="btn primary" data-discovery="schOpen" ${dis}>${ic('plus')} New search</button></div>
-      ${R.missed ? `<div class="fl-banner ${R.tone === 'bad' ? 'bad' : 'warn'}">${ic('calendar-x')}<span class="grow"><b>${e(R.text)}.</b> ${R.tone === 'bad' ? 'Reason: ' + e(R.failed || 'unknown') + '. ' : ''}Missed posts are read on the next run (up to the ${e(F.maxAgeDays)}-day limit).</span><button class="btn" data-discovery="watchRun" ${dis}>${ic('play')} Run now</button></div>` : ''}
+      ${R.missed ? `<div class="fl-banner ${R.tone === 'bad' ? 'bad' : 'warn'}">${ic('calendar-x')}<span class="grow"><b>${e(R.text)}.</b> ${R.tone === 'bad' ? (/did not respond/i.test(R.failed || '') ? 'Chrome restarted or crashed during the run; it tries again by itself in about 5 minutes. ' : 'Reason: ' + e(R.failed || 'unknown') + '. ') : ''}Missed posts are read on the next run (up to the ${e(F.maxAgeDays)}-day limit).</span><button class="btn" data-discovery="watchRun" ${dis}>${ic('play')} Run now</button></div>` : ''}
       ${sug.length ? `<div class="sch-sug"><b>${ic('sparkles')} Areas your team works in, not searched yet</b><div class="sch-chips">${sug.map(a => `<span class="sch-chip">${e(a.locality)} <small>· ${e([...new Set(a.who)].join(', '))}</small><button class="btn link" data-discovery="schSuggest" data-area="${e(a.locality)}">${ic('plus')} Add search</button></span>`).join('')}</div></div>` : ''}
       ${D.watchNotice ? `<p role="status" class="fl-note">${e(D.watchNotice)}</p>` : ''}
       ${list.length ? `<div class="srch-list">${list.map(w => {
         const m = searchMeta(w.id), c = w.sources.includes('facebook') ? gcount(w) : null, whole = normArea(w.location.locality) === normArea(w.location.city);
         const kws = m.keywords?.length ? m.keywords : null, today = w.lastRun?.startedAt && new Date(w.lastRun.startedAt).toDateString() === new Date().toDateString();
         return `<article class="srch ${w.enabled ? '' : 'off'}"><div class="srch-top"><span class="sch-num">#${M.nums[w.id] || '–'}</span><div class="grow"><h3>${e(m.name || (whole ? 'Whole ' + w.location.city : w.location.locality + ', ' + w.location.city))}</h3>
-          <span class="sch-tag ${w.enabled ? 'on' : 'off'}">${w.enabled ? ic('clock') + ' Daily · 9:00 AM' : ic('pause') + ' Paused'}</span>${w.enabled && new Date().getHours() >= 9 && !today && !(D.autoRun?.ok && D.autoRun?.doneAt && new Date(D.autoRun.doneAt).toDateString() === new Date().toDateString()) ? ` <span class="sch-tag missed">${ic('calendar-x')} Missed today</span>` : ''}</div>
+          <span class="sch-tag ${w.enabled ? 'on' : 'off'}">${w.enabled ? ic('clock') + ' Daily · 9:00 AM' : ic('pause') + ' Paused'}</span>${w.enabled && new Date().getHours() >= 9 && !today && !((D.autoRun?.okAt || (D.autoRun?.ok && D.autoRun?.doneAt)) && new Date(D.autoRun.okAt || D.autoRun.doneAt).toDateString() === new Date().toDateString()) ? ` <span class="sch-tag missed">${ic('calendar-x')} Missed today</span>` : ''}</div>
           <div class="sch-acts"><button class="btn fl-b-green" data-discovery="srchRun" data-id="${e(w.id)}" ${dis || (w.enabled ? '' : 'disabled')}>${ic('play')} Run now</button><button class="btn sch-view" data-discovery="watchOpen" data-id="${e(w.id)}" ${dis}>${ic('inbox')} Leads</button><button class="btn" data-discovery="srchEdit" data-id="${e(w.id)}" ${dis}>${ic('pencil')} Edit</button><button class="btn ${w.enabled ? 'sch-pause' : 'sch-resume'}" data-discovery="watchToggle" data-id="${e(w.id)}" ${dis}>${w.enabled ? ic('pause') + ' Pause' : ic('play') + ' Resume'}</button><button class="btn sch-del ${D.schDelArm === w.id ? 'armed' : ''}" data-discovery="schDelete" data-id="${e(w.id)}" ${dis}>${ic('trash-2')} ${D.schDelArm === w.id ? 'Confirm delete' : 'Delete'}</button></div></div>
           <dl class="srch-facts">
             <dt>${ic('map-pin')} Where</dt><dd>${whole ? `All of ${e(w.location.city)} · leads are tagged by the area the post mentions` : `${e(w.location.locality)}, ${e(w.location.city)}`}</dd>
