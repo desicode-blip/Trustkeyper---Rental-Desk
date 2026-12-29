@@ -1,4 +1,4 @@
-importScripts('config.js', 'extract.js', 'plan.js', 'groups.js', 'queue.js');
+importScripts('config.js', 'extract.js', 'plan.js', 'groups.js', 'queue.js', 'whatsapp.js');
 const deskOrigins = new Set(rentalDeskConfig.deskOrigins);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 let session = null, busy = false, groupBusy = false, busyAt = 0;
@@ -198,7 +198,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   // Lets the desk apply an updated extension from disk without opening chrome://extensions.
   if (message.action === 'reloadAgent') {respond({result: {reloading: true}}); setTimeout(() => chrome.runtime.reload(), 300); return false;}
   if (message.action === 'quiet') {setQuiet(message.on === true).then(result => respond({result})).catch(error => respond({error: error.message})); return true;}
-  if (message.action === 'ping') {respond({ready: true, version: rentalDeskConfig.version, features: ['broad_search', 'batches', 'group_membership', 'saved_queue', 'group_keywords', 'post_keywords', 'fresh_days']}); return false;}
+  if (message.action === 'whatsappRead') {whatsappRead(message).then(result => respond({result})).catch(error => respond({error: error.message})); return true;}
+  if (message.action === 'ping') {respond({ready: true, version: rentalDeskConfig.version, features: ['broad_search', 'batches', 'group_membership', 'saved_queue', 'group_keywords', 'post_keywords', 'fresh_days', 'whatsapp_groups']}); return false;}
   if (['collect', 'continue', 'ack', 'pause', 'discoverGroups', 'ackDiscovery'].includes(message.action) && !/^[a-f0-9]{32}$/.test(message.scope || '')) {
     respond({error: 'Refresh the staging page to activate the acknowledged queue protocol before collecting.'}); return false;
   }
@@ -331,3 +332,29 @@ async function setQuiet(on) {
 }
 chrome.alarms.onAlarm.addListener(a => {if (a.name === 'quietRestore') setQuiet(false).catch(() => {});});
 chrome.runtime.onStartup.addListener(() => {setQuiet(false).catch(() => {});});
+
+// WhatsApp Web group reading (0.5.0). Reuses an open WhatsApp Web tab (WhatsApp allows only one), or opens one in the background.
+// The desk sends the exact group names; whatsapp.js only reads a chat whose header matches one of them exactly.
+let waBusy = false;
+async function whatsappRead(message) {
+  const groups = (Array.isArray(message.groups) ? message.groups : []).map(g => String(g || '').trim()).filter(Boolean).slice(0, 12);
+  if (!groups.length) throw new Error('No WhatsApp groups given.');
+  if (waBusy) throw new Error('WhatsApp reading is already running.');
+  waBusy = true;
+  try {
+    let [tab] = await chrome.tabs.query({url: 'https://web.whatsapp.com/*'}), created = false;
+    if (!tab) {tab = await chrome.tabs.create({url: 'https://web.whatsapp.com/', active: false}); created = true;}
+    for (let i = 0; i < 60; i++) {const t = await chrome.tabs.get(tab.id); if (t.status === 'complete') break; await pause(1000);}
+    const sinceMs = Date.now() - 7 * 864e5; // first read of a group goes back 7 days; later reads start where the last one ended
+    const out = [];
+    for (const group of groups) {
+      try {
+        const [r] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: rentalDeskWhatsApp, args: [{group, sinceMs: Number((message.since || {})[group]) || sinceMs}]});
+        out.push({group, ...(r?.result || {status: 'no_result', messages: []})});
+        if (['login_required', 'not_loaded'].includes(r?.result?.status)) break;
+      } catch (e) {out.push({group, status: 'error', error: String(e.message || e).slice(0, 200), messages: []});}
+      await pause(1500);
+    }
+    return {groups: out, created};
+  } finally {waBusy = false;}
+}

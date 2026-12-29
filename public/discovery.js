@@ -337,6 +337,7 @@
       if (D.busy || D.browserBusy) break;
       try {const groups = (await call({action: 'facebookGroups', location: w.location})).groups.filter(g => g.selected).map(g => ({url: g.url, name: g.name})); D.browserNotice = ''; await collectInBrowser(w.location, groups, {backfill: queueCapable()}); if (/^Facebook browser collection:/.test(D.browserNotice || '')) failed = failed || D.browserNotice.replace(/^Facebook browser collection:\s*/, '');} catch (err) {failed = failed || err.message; D.autoNote = 'Auto-run: ' + err.message;}
     }
+    if (D.browserVersion && !/^0\.4\./.test(D.browserVersion)) {const wa = await waRun(false).catch(err => ({ok: false, error: err.message})); if (wa && wa.ok === false && !failed) D.autoNote = 'WhatsApp: ' + wa.error;}
     } finally {await agentRequest('quiet', undefined, 15000, {on: false}).catch(() => {});}
     try {await fdb.doc('config/fbAutoRun').set({doneAt: Date.now(), ok: !failed, error: failed ? String(failed).slice(0, 200) : '', ...(failed ? {} : {okAt: Date.now()})}, {merge: true});} catch (err) {}
     D.autoNote = (failed ? 'Last auto-run had a problem ' : 'Last auto-run finished ') + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'}); redraw();
@@ -438,11 +439,60 @@
     const req = [x.bhk, x.furnishing, x.kind === 'tenant' && x.moveIn ? 'move-in ' + x.moveIn : '', x.kind === 'owner' && x.availableFrom ? 'available ' + x.availableFrom : ''].filter(Boolean).join(' · ');
     const brokerText = /\b(broker|brokerage|commission|agent|realtor|consultant)\b/i.test(x.notes || '') && !/no brokerage|without broker|no broker/i.test(x.notes || '');
     Object.assign(l, {name: String(x.name || '').slice(0, 80), phone: digits, society: String(x.society || '').slice(0, 120), locality: String(x.locality || '').slice(0, 80), requirement: req.slice(0, 160),
-      amountText: x.rent ? '₹' + Number(x.rent).toLocaleString('en-IN') + (x.kind === 'tenant' ? ' budget' : '') : '', source: 'ChatGPT inbox · ' + String(x.sourceName || 'web').slice(0, 60), sourceUrl: String(x.sourceUrl || '').slice(0, 500),
+      amountText: x.rent ? '₹' + Number(x.rent).toLocaleString('en-IN') + (x.kind === 'tenant' ? ' budget' : '') : '', source: x.sourceLabel ? String(x.sourceLabel).slice(0, 80) : 'ChatGPT inbox · ' + String(x.sourceName || 'web').slice(0, 60), sourceUrl: String(x.sourceUrl || '').slice(0, 500),
       notes: String(x.notes || '').slice(0, 400), listedAt: t ? new Date(t).toISOString() : null, inboxFile: file, isBroker: x.isBroker === true || brokerText || undefined, posterType: x.isBroker === true || brokerText ? 'agent' : undefined});
     if (l.isBroker === undefined) delete l.isBroker; if (!l.posterType) delete l.posterType;
     return {lead: l};
   }
+  // ---- WhatsApp groups, read by our own Chrome extension on WhatsApp Web (no AI). Replaces GPT's WhatsApp reading (Aman, 29 Dec). ----
+  // The extension opens only chats whose title exactly matches a name below, reads the new messages, and this code turns
+  // owner and tenant posts with a phone number into leads, with the same rules and duplicate checks as the inbox import.
+  const WA_DEF = ['Hyderabad buddies - 5', 'PHF URGENT LIFE NEEDS', 'Chatter Box - Prestige', 'PHF daily necessities and queries'];
+  const waGroups = () => {const g = (D.fs || {}).waGroups; return Array.isArray(g) && g.length ? g : WA_DEF;};
+  const HOME_W = '(flat|house|home|apartment|villa|room|accommodation|\\d(?:\\.5)?\\s*bhk|1\\s*rk|studio|duplex|penthouse)';
+  function waParse(m, group) {
+    const text = String(m.text || '').replace(/\s+/g, ' ').trim(); if (text.length < 25) return null;
+    const tenant = new RegExp('\\b(looking for|need(ed)?|require[ds]?|requirement|want(ed)?|searching( for)?|in search of)\\b[^.]{0,50}\\b' + HOME_W, 'i').test(text) || /\b(flat|room|house)\s+(required|wanted|needed)\b/i.test(text);
+    const owner = new RegExp('\\b(available|for rent|to[- ]?let|on rent|rent out|vacant|ready to move|for lease)\\b', 'i').test(text) && new RegExp(HOME_W, 'i').test(text);
+    if (!tenant && !owner) return null;
+    if (/\b(for sale|sell(ing)?|resale|plot|maid|cook|driver|tailor|car|bike|furniture|sofa|fridge)\b/i.test(text) && !/\b(rent|lease|tenant)\b/i.test(text)) return null;
+    const kind = tenant && !/\bavailable for rent\b/i.test(text) ? 'tenant' : 'owner';
+    const sender = (/\]\s*([^:]+):\s*$/.exec(m.pre || '') || [])[1] || '';
+    const ph = ((text.match(/(?:\+?91[\s-]?)?[6-9](?:[\s-]?\d){9}(?!\d)/g) || [])[0]) || (/^\+?[\d\s-]{10,}$/.test(sender.trim()) ? sender : '');
+    const bhk = (/(\d(?:\.5)?)\s*bhk/i.exec(text) || [])[1];
+    let amt = 0; const a = /(?:rent|budget|₹|rs\.?|inr)\s*[:\-]?\s*(?:of\s*)?(\d[\d,]*(?:\.\d+)?)\s*(k|thousand|l|lakh|lac)?/i.exec(text) || /\b(\d{2,3}(?:\.\d)?)\s*(k)\b/i.exec(text);
+    if (a) {amt = Number(String(a[1]).replace(/,/g, '')); if (/^k|thousand/i.test(a[2] || '')) amt *= 1000; if (/^l/i.test(a[2] || '')) amt *= 100000; if (amt < 3000 || amt > 1000000) amt = 0;}
+    const loc = (window.localityFromText && window.localityFromText(text)) || '';
+    const soc = (/\b(?:in|at|@)\s+([A-Z][\w&'.-]*(?:\s+[A-Z][\w&'.-]*){0,3})/.exec(text) || [])[1] || '';
+    return {kind, name: /^\+?[\d\s-]+$/.test(sender) ? '' : sender.slice(0, 60), phone: ph, bhk: bhk ? bhk + ' BHK' : '', rent: amt || '', society: soc && soc.toLowerCase() !== loc.toLowerCase() ? soc : '', locality: loc, city: 'Hyderabad',
+      postedAt: m.at ? new Date(m.at).toISOString() : '', notes: text.slice(0, 400), sourceLabel: 'WhatsApp · ' + group, sourceUrl: 'whatsapp:' + group + '#' + (m.id || '').slice(-40)};
+  }
+  async function waRun(manual) {
+    if (!FB.admin || D.waBusy || !D.browserReady) return {skipped: true};
+    D.waBusy = true; redraw();
+    const sum = {at: Date.now(), groups: [], added: 0, skipped: 0, reposted: 0, read: 0, ok: true, error: ''};
+    try {
+      let since = {}; try {since = ((await fdb.doc('config/waRun').get()).data() || {}).since || {};} catch (err) {}
+      const {result} = await agentRequest('whatsappRead', undefined, 15 * 60000, {groups: waGroups(), since});
+      for (const g of result.groups || []) {
+        const row = {group: g.group, status: g.status, read: (g.messages || []).length, added: 0, skipped: 0, reposted: 0};
+        for (const m of g.messages || []) {
+          const x = waParse(m, g.group); if (!x) continue;
+          const r = inboxLead(x, 'whatsapp-extension', Date.now());
+          if (r.lead) {if (await writeLead(r.lead)) {row.added++;}} else {row.skipped++; if (r.repost && await window.deskBumpRepost?.(r.repost, r.when)) row.reposted++;}
+        }
+        if (g.status === 'ok') since[g.group] = Math.max(...(g.messages || []).map(m => m.at || 0), Number(since[g.group]) || 0, Date.now() - 864e5) - 30 * 60000; // overlap 30 min; duplicates are skipped
+        else sum.ok = false, sum.error = sum.error || g.group + ': ' + g.status;
+        sum.read += row.read; sum.added += row.added; sum.skipped += row.skipped; sum.reposted += row.reposted; sum.groups.push(row);
+      }
+      sum.since = since;
+    } catch (err) {sum.ok = false; sum.error = String(err.message || err).slice(0, 200);}
+    try {await fdb.doc('config/waRun').set({...sum, doneAt: Date.now(), by: FB.user?.email || ''}, {merge: true});} catch (err) {}
+    D.waLast = sum; D.waBusy = false; redraw();
+    if (manual) D.notice = `WhatsApp groups: ${sum.read} messages read, ${sum.added} new leads, ${sum.reposted} reposts${sum.ok ? '' : ' · problem: ' + sum.error}`;
+    return sum;
+  }
+  window.deskWaRun = waRun;
   async function inboxScan(manual) {
     if (!FB.admin || INBOX.busy) return;
     if (!manual && INBOX.mac?.lastRun && Date.now() - INBOX.mac.lastRun < 30 * 60000) return; // the Mac background importer is doing it
@@ -494,6 +544,15 @@
       <p class="place">ChatGPT (Codex on this Mac) saves the leads it finds as <b>gpt-…json</b> files in <b>Documents › RentalDesk-Inbox</b>, several times a day. This desk reads that folder every 10 minutes while a tab is open, adds new leads with a valid phone (same 7-day and duplicate rules), and moves each file to <b>done</b> with a result note. No AI credits are used for this.</p>
       <div class="row">${INBOX.state === 'granted' ? `<button class="btn" data-discovery="inboxScan">${ic('refresh-cw')} Check the folder now</button>` : INBOX.handle ? `<button class="btn primary" data-discovery="inboxAgain">${ic('key-round')} Allow access again</button>` : `<button class="btn primary" data-discovery="inboxConnect">${ic('folder-open')} Connect the inbox folder</button>`}<span class="place">${INBOX.handle ? 'When Chrome asks, choose <b>Allow on every visit</b>.' : 'Pick Documents › RentalDesk-Inbox. When Chrome asks, choose <b>Allow on every visit</b>.'}</span></div>
       ${L ? `<p class="fl-note">${L.error ? 'Last check failed: ' + e(L.error) : `Last check ${t(L.at)}: ${L.files} file${L.files === 1 ? '' : 's'}, ${L.added} new lead${L.added === 1 ? '' : 's'} added, ${L.skipped} skipped${Object.keys(L.reasons || {}).length ? ' (' + Object.entries(L.reasons).map(([k, v]) => e(k) + ' ×' + v).join(', ') + ')' : ''}.`}</p>` : ''}</section>`;
+  }
+  function waHtml() {
+    if (!D.waWatch && typeof fdb !== 'undefined') {D.waWatch = true; try {fdb.doc('config/waRun').onSnapshot(d => {D.waLast = d.exists ? d.data() : null; redraw();}, () => {});} catch (err) {}}
+    const L = D.waLast, t = x => new Date(x).toLocaleString('en-IN', {day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}), can = D.browserReady && D.browserVersion && !/^0\.4\./.test(D.browserVersion);
+    return `<section class="panel fl-panel"><div class="row"><h2>${ic('message-circle')} WhatsApp groups</h2><span class="grow"></span><span class="fl-pill ${!L ? 'warn' : L.ok ? 'ok' : 'bad'}">${!L ? 'Not run yet' : L.ok ? 'Working' : 'Problem'}</span></div>
+      <p class="place">Our Chrome extension reads these groups on WhatsApp Web in this Chrome, with each Facebook run (9:00 AM and evening). It opens only a chat whose title matches exactly, never a private chat, and never types or sends anything. No AI.</p>
+      <p class="place"><b>Groups:</b> ${waGroups().map(e).join(' · ')}</p>
+      <div class="row"><button class="btn" data-discovery="waRun" ${can && !D.waBusy ? '' : 'disabled'}>${ic('refresh-cw')} ${D.waBusy ? 'Reading…' : 'Read the groups now'}</button>${can ? '' : '<span class="place">Needs extension 0.5.0 or newer (Apply extension update below).</span>'}</div>
+      ${L ? `<p class="fl-note">Last read ${t(L.doneAt || L.at)}: ${L.read || 0} messages, ${L.added || 0} new leads, ${L.reposted || 0} reposts${L.ok ? '' : ' · ' + e(L.error || '')}.${(L.groups || []).length ? '<br>' + L.groups.map(g => e(g.group) + ': ' + (g.status === 'ok' ? g.read + ' read, ' + g.added + ' new' : e(g.status))).join(' · ') : ''}</p>` : ''}</section>`;
   }
   function ensureGroups() {
     const area = String(D.city || '').trim().length > 1 && String(D.locality || '').trim().length > 1;
@@ -1315,7 +1374,7 @@
         <label class="discovery-check"><input type="checkbox" data-discovery-field="media" ${D.media ? 'checked' : ''}> I have rights to store the included image links.</label>
         <div class="row"><label class="btn">${ic('upload')} Choose file<input type="file" id="discovery-file" accept="application/json,.json" class="sr" ${disabled}></label><span class="place">${D.rows ? e(D.filename) + ' · ' + D.rows.length + ' records' : 'No file chosen'}</span><span class="grow"></span><button class="btn primary" data-discovery="import" ${!D.rows || !D.authorized || D.reference.trim().length < 5 || D.busy ? 'disabled' : ''}>${ic('upload')} Import</button></div>
         ${D.importResult?.errors.length ? `<ul class="discovery-warning">${D.importResult.errors.map(er => `<li>Row ${er.row}: ${e(er.message)}</li>`).join('')}</ul>` : ''}</section>`;
-    else body = rulesHtml() + inboxHtml() + brokerLearnHtml() + `<section class="panel fl-panel"><div class="row"><h2>${ic('puzzle')} Chrome extension</h2><span class="fl-pill ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}">${extOk ? (extOld ? 'Update needed' : 'Connected') : 'Not connected'}${ver ? ' · ' + e(ver) : ''}</span><span class="grow"></span><button class="btn" data-discovery="agentCheck" ${D.browserBusy ? 'disabled' : ''}>${ic('plug-zap')} Check connection</button></div>
+    else body = rulesHtml() + waHtml() + inboxHtml() + brokerLearnHtml() + `<section class="panel fl-panel"><div class="row"><h2>${ic('puzzle')} Chrome extension</h2><span class="fl-pill ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}">${extOk ? (extOld ? 'Update needed' : 'Connected') : 'Not connected'}${ver ? ' · ' + e(ver) : ''}</span><span class="grow"></span><button class="btn" data-discovery="agentCheck" ${D.browserBusy ? 'disabled' : ''}>${ic('plug-zap')} Check connection</button></div>
         <p class="place">The extension reads Facebook with your own signed-in Chrome. It never receives your passwords.</p>
         ${extOk && !/^0\.4\.([4-9]|\d\d)|^0\.[5-9]|^[1-9]/.test(ver) ? `<div class="fl-banner warn">${ic('rotate-cw')}<span class="grow">A newer extension is on this computer. Open <b>chrome://extensions</b> and click reload ↻ on “TrustKeyper Rental Desk browser agent” once. After that, updates install from here.</span></div>` : extOk ? `<div class="row"><button class="btn" data-discovery="agentReload">${ic('rotate-cw')} Apply extension update</button><span class="place">Reloads the extension from its folder, then this page.</span></div>` : ''}
         <ol class="fl-list"><li>Open <b>chrome://extensions</b> and switch on <b>Developer mode</b>.</li><li>Click <b>Load unpacked</b> and choose the folder <b>RentalDesk-Facebook-Extension</b> (in Downloads › TrustKeyper-Collector-Handoff).</li><li>Use the Chrome profile where Facebook is signed in, then refresh this page.</li></ol>
@@ -1420,6 +1479,7 @@
     case 'inboxConnect': inboxConnect(false); break;
     case 'inboxAgain': inboxConnect(true); break;
     case 'inboxScan': inboxScan(true); break;
+    case 'waRun': waRun(true); break;
     case 'blPreview': S.blPreview = !S.blPreview; redraw(); break;
     case 'blRetrain': window.BL && (window.BL.model = null, window.BL.train().then(() => redraw())); break;
     case 'agentReload': agentRequest('reloadAgent', undefined, 5000).catch(() => {}).finally(() => setTimeout(() => location.reload(), 2500)); break;

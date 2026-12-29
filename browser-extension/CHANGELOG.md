@@ -2,6 +2,14 @@
 
 Baseline: Ajay's handoff build of the *Rental Desk Browser Collector* (`TrustKeyper-Collector-Handoff-2026-11-28`), which only allowed the collector's staging site (`trustkeyper-rental-staging.web.app`).
 
+## 0.5.0 — 29 Dec 2026
+
+**Reads the named WhatsApp groups on WhatsApp Web (replaces GPT's WhatsApp reading).**
+- GPT kept opening private chats, and ChatGPT's safety check blocked it on 28 Dec. Aman chose code instead (29 Dec).
+- `whatsapp.js` (`rentalDeskWhatsApp`): opens a chat only from a chat-list title that exactly matches a requested group, checks the open chat's header title, and closes any other chat at once without reading. Read only: never types in the message box or sends. Reads `data-pre-plain-text` messages newer than `since`, scrolling up to 30 times.
+- `background.js`: action `whatsappRead` reuses the open WhatsApp Web tab (or opens one in the background). New host permission `https://web.whatsapp.com/*`.
+- Desk: runs it after each Facebook auto-run (9 AM + evening), parses owner/tenant posts with a phone (regex, no AI), imports with the inbox rules, bumps reposts, and shows status in Setup > WhatsApp groups.
+
 ## 0.4.9 — 23 Dec 2026
 
 **Quiet mode during the desk's twice-daily auto-run.**

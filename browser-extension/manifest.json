@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Rental Desk Browser Collector",
-  "version": "0.4.9",
-  "description": "Discover rental groups, request selected group memberships and collect visible rental posts after access is confirmed.",
+  "version": "0.5.0",
+  "description": "Collects rental posts from Facebook and from named WhatsApp groups (read only) for the Rental Desk.",
   "permissions": [
     "scripting",
     "tabs",
@@ -14,7 +14,8 @@
     "https://www.facebook.com/*",
     "https://rentaldesk.trustkeyper.com/*",
     "https://trustkeyper-rental-desk.web.app/*",
-    "https://trustkeyper-rental-staging.web.app/*"
+    "https://trustkeyper-rental-staging.web.app/*",
+    "https://web.whatsapp.com/*"
   ],
   "background": {
     "service_worker": "background.js"
