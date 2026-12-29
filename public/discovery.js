@@ -527,7 +527,7 @@
       sum.since = since;
     } catch (err) {sum.ok = false; sum.error = String(err.message || err).slice(0, 200);}
     try {await fdb.doc('config/waRun').set({...sum, doneAt: Date.now(), by: FB.user?.email || '', ...(sum.ok ? {okAt: Date.now()} : {})}, {merge: true});} catch (err) {}
-    D.waLast = sum; D.waBusy = false; redraw();
+    D.waLast = {...(D.waLast || {}), ...sum, doneAt: Date.now(), ...(sum.ok ? {okAt: Date.now()} : {})}; D.waBusy = false; redraw(); // keep doneAt so the 'Last read' card shows it
     if (manual) D.notice = `WhatsApp groups: ${sum.read} messages read, ${sum.added} new leads, ${sum.reposted} reposts${sum.ok ? '' : ' · problem: ' + sum.error}`;
     return sum;
   }
