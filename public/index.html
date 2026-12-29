@@ -1058,7 +1058,7 @@ function filterList(list){
   return !q||`${l.name||''} ${l.phone||''} ${l.society||''} ${l.requirement||''} ${l.notes||''} ${FB.admin?l.source||'':''}`.toLowerCase().includes(q);
  });
 }
-function sourceGroup(l){const s=String(l.source||'');if(s.startsWith('Facebook'))return 'Facebook';if(s.startsWith('WhatsApp'))return 'WhatsApp';if(l.source==='Excel reference')return 'Existing sheet';if(l.discoveredAt)return 'Other online';return 'Manual / other';}
+function sourceGroup(l){const s=String(l.source||'');if(s.startsWith('Facebook'))return 'Facebook';if(s.startsWith('WhatsApp')||/whatsapp/i.test(l.sourceUrl||'')||(s.startsWith('ChatGPT inbox')&&/whatsapp|hyderabad buddies|phf |chatter ?box/i.test(s)))return 'WhatsApp';/* GPT read the WhatsApp groups until 28 Dec; its leads say 'ChatGPT inbox · <group>' */if(l.source==='Excel reference')return 'Existing sheet';if(l.discoveredAt)return 'Other online';return 'Manual / other';}
 const stamp=l=>String(l.addedAt||l.discoveredAt||(date(l.added)?date(l.added)+'T12:00:00':'')||l.postedAt||'');
 const lastActive=l=>{const a=stamp(l),r=l.repostCount?String(l.postedAt||l.listedAt||''):'';return r>a?r:a;};const newest=(a,b)=>lastActive(b).localeCompare(lastActive(a));
 function addedDay(l){const s=stamp(l);if(!s)return '';if(/^\d{4}-\d{2}-\d{2}$/.test(s))return s;const d=new Date(s);return isNaN(d)?s.slice(0,10):d.toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});}
