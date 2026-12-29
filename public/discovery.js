@@ -1191,8 +1191,10 @@
   // ---- Searches: one card per saved search = where + where to look + keywords + when ----
   const LOOK = {both: ['Everything', 'Homes for rent and people looking for one'], owner: ['Homes for rent', 'Owners, flats, rooms and flatmate replacements on offer'], tenant: ['People looking for a home', 'Tenants and families asking for a flat, room or PG']};
   const kwDefault = (loc, city, look = 'both') => {const at = normArea(loc) === normArea(city) ? city : loc;
-    const own = [`flat for rent ${at}`, `to let ${at}`, `flatmate replacement ${at}`], ten = [`looking for flat ${at}`, `need 2bhk ${at}`, `room required ${at}`];
-    return look === 'owner' ? own : look === 'tenant' ? ten : [own[0], ten[0], `flatmates ${at}`];};
+    const own = [`flat for rent ${at}`, `to let ${at}`, `flatmate replacement ${at}`];
+    // Tenant posts are rare (about 5% of collected posts, 23-29 Dec), so the default mix leans on tenant phrases.
+    const ten = [`looking for flat ${at}`, `need 2bhk ${at}`, `need 3bhk ${at}`, `looking for 1bhk ${at}`, `room required ${at}`, `family looking for house ${at}`, `flat required ${at}`];
+    return look === 'owner' ? own : look === 'tenant' ? ten : [own[0], ...ten.slice(0, 6), `flatmates ${at}`];};
   window.searchLookFor = key => {const w = D.watches.find(x => x.location?.key === key); return (w && searchMeta(w.id).lookFor) || 'both';};
   function searchMeta(id) {return (SCH.meta?.search || {})[id] || {};}
   function schOpen(prefill, edit) {
