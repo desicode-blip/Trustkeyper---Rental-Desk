@@ -1389,6 +1389,7 @@ function card(l,{opts,num,queue,pairMode,serial}={}){if(l.movedAway)return moved
   </section>`;
  const stBtns=`${l.status==='closed'?`<button class="btn" data-act="reactivate" data-id="${id}">${owner?'Available again':'Looking again'}</button><button class="btn" data-act="survey" data-id="${id}">Record new update</button>`:`<button class="btn" data-act="gone" data-id="${id}">${owner?'Not available':'No longer looking'}</button>`}
   <button class="btn" data-act="broker" data-id="${id}">${isBroker(l)?'Remove broker tag':'Mark as broker'}</button>
+  <button class="btn" data-act="kindswap" data-id="${id}" title="For a lead added with the wrong type, e.g. a 'flatmate needed' post that is really a room on offer">${icon('repeat')}${owner?'Move to Tenants':'Move to Properties'}</button>
   <button class="btn danger" data-act="delete" data-id="${id}">${icon('trash-2')}Delete</button>`;
  const status=`<section class="status"><h4>Team notes and status</h4><label for="rv-${id}" class="place">Notes about this lead that are not from a call, e.g. "Owner prefers WhatsApp". These are not added to History.</label><textarea id="rv-${id}" data-note="review" data-lead="${id}" rows="2" maxlength="1000">${esc(d.review)}</textarea>
   <div class="row">${stBtns}</div></section>`;
@@ -1963,6 +1964,7 @@ document.addEventListener('click',async e=>{
  if(act==='checkedback'){const nx={...l,checkBackOn:addMonths(today(),10),checkBackNote:l.checkBackNote||checkBackNote(l,l.closeSurvey||{}),callHistory:[...(l.callHistory||[]).slice(-49),{at:new Date().toISOString(),outcome:'Checked back: no change'}]};if(await writeLead(nx,{discussion:draftOf(l).discussion,called:true}))toast('Noted. Next check-back on '+shownDate(nx.checkBackOn)+'.');render(true);return;}
  if(act==='close'){const prev=l;await closeLead(l,b.dataset.reason,{inMatches:S.view==='matches'});return;}
  if(act==='reactivate'){if(await writeLead({...merged(l),status:'unverified',closeReason:'',checkBackOn:'',checkBackNote:''}))toast('Lead reactivated.');render(true);return;}
+ if(act==='kindswap'){if(anyChange(l)){toast('Save your edits first.');return;}const nk=l.kind==='owner'?'tenant':'owner';const amt=String(l.amountText||'').replace(/\s*budget$/i,'');if(await writeLead({...merged(l),kind:nk,amountText:nk==='tenant'&&amt?amt+' budget':amt,kindChangedAt:new Date().toISOString()})){delete S.drafts[id];toast(nk==='owner'?'Moved to Properties.':'Moved to Tenants.');goLead(id);}else render(true);return;}
  if(act==='broker'){const nb=!isBroker(l);if(await writeLead({...merged(l),isBroker:nb})){BL.label(l,nb?'broker':'original',nb?'marked_broker':'broker_tag_removed');toast(nb?'Marked as broker.':'Broker tag removed.');}render(true);return;}
  if(act==='complete'){if(anyChange(l)){toast('Save your edits first.');return;}if(await writeLead({...l,matchCompleted:!l.matchCompleted}))toast(l.matchCompleted?'Match reopened.':'Match marked completed.');render(true);return;}
 });
