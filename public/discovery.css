@@ -166,3 +166,13 @@
 .sch-opt input[type=radio]{margin-top:3px}
 @media(max-width:700px){.srch-facts{grid-template-columns:1fr}}
 .sch-h3{font-size:16px;margin:18px 0 4px}
+/* Lead generation: source switch (Facebook leads / WhatsApp leads), Aman 29 Dec */
+.lg-src{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:6px 0 10px}
+.lg-src button{display:flex;gap:12px;align-items:center;text-align:left;padding:12px 14px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface);font:inherit;color:var(--ink);cursor:pointer}
+.lg-src button svg{width:24px;height:24px;flex:none;color:var(--muted)}
+.lg-src button span{display:flex;flex-direction:column;min-width:0}.lg-src button b{font-size:16px}.lg-src button small{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lg-src button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface));box-shadow:0 0 0 1px var(--accent) inset}.lg-src button.on svg{color:var(--accent)}
+.lg-sub{margin:4px 0 0}
+.wa-name{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
+.fl-switch-ph{display:inline-flex;width:44px;justify-content:center;color:var(--muted)}.fl-switch-ph svg{width:20px;height:20px}
+@media (max-width:640px){.lg-src{grid-template-columns:1fr}}

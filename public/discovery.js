@@ -308,6 +308,25 @@
     fdb.doc('config/fbAutoRun').onSnapshot(d => {D.autoRun = d.exists ? d.data() : null; redraw();}, () => {});
     fdb.doc('config/fbSettings').onSnapshot(d => {D.fs = {...FS_DEF, ...(d.exists ? d.data() : {})}; window.fbSettings = D.fs; redraw();}, () => {});
     setInterval(autoTick, 5 * 60000); setTimeout(autoTick, 60000);
+    setInterval(waTick, 5 * 60000); setTimeout(waTick, 3 * 60000);
+    try {fdb.doc('config/waRun').onSnapshot(d => {D.waLast = d.exists ? d.data() : null; redraw();}, () => {}); D.waWatch = true;} catch (err) {}
+  }
+  // WhatsApp has its own schedule and switch (Aman, 29 Dec: Lead generation > WhatsApp leads is the command center for it),
+  // so it runs even when the Facebook auto-run is off. Defaults: 9 AM and the Facebook evening hour. It waits while a Facebook run is busy.
+  const waAm = F => Math.min(12, Math.max(5, Number(F.waAm) || 9));
+  const waPm = F => Math.min(23, Math.max(13, Number(F.waPm) || eveHour(F)));
+  const hLabel = h => (h > 12 ? h - 12 : h) + ':00 ' + (h >= 12 ? 'PM' : 'AM');
+  async function waTick() {
+    const F = D.fs || FS_DEF; if (F.waOn === false || !FB.admin || D.busy || D.browserBusy || D.fbAuto || D.waBusy || D.bulk?.running || !D.browserReady || D.extStale) return;
+    if (!D.browserVersion || /^0\.4\./.test(D.browserVersion)) return;
+    const am = new Date(); am.setHours(waAm(F), 0, 0, 0); const pm = new Date(); pm.setHours(waPm(F), 0, 0, 0);
+    const slot = Date.now() >= pm.getTime() ? pm.getTime() : Date.now() >= am.getTime() ? am.getTime() : 0; if (!slot) return;
+    let R = {}; try {R = (await fdb.doc('config/waRun').get()).data() || {};} catch (err) {return;}
+    if ((R.okAt || 0) >= slot) return;
+    if ((R.startedAt || 0) >= slot && Date.now() - R.startedAt < (R.ok === false && /did not respond/i.test(R.error || '') ? 5 : 30) * 60000) return; // retry a failed read after 30 min (5 if Chrome had restarted)
+    try {await fdb.doc('config/waRun').set({startedAt: Date.now()}, {merge: true});} catch (err) {return;}
+    await agentRequest('quiet', undefined, 15000, {on: true}).catch(() => {});
+    try {await waRun(false);} finally {await agentRequest('quiet', undefined, 15000, {on: false}).catch(() => {});}
   }
   async function fsSave(patch) {D.fs = {...(D.fs || FS_DEF), ...patch}; window.fbSettings = D.fs; redraw(); try {await fdb.doc('config/fbSettings').set(patch, {merge: true});} catch (err) {D.error = 'Could not save setting: ' + err.message; redraw();}}
   async function autoTick() {
@@ -327,6 +346,7 @@
     const gap = last < slot ? 0 : unfinished ? 90 * 60000 : !lastOk ? retryGap : 0; // a full run takes about an hour, so only a run silent for 90 min counts as cut off
     if (Date.now() - last < gap) return;
     try {await fdb.doc('config/fbAutoRun').set({at: Date.now(), by: FB.user?.email || '', ...(okAt ? {okAt} : {})});} catch (err) {return;}
+    D.fbAuto = true;
     D.autoNote = 'Auto-run started ' + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'});
     if (!D.catalog) await loadCatalog();
     let failed = '';
@@ -337,8 +357,7 @@
       if (D.busy || D.browserBusy) break;
       try {const groups = (await call({action: 'facebookGroups', location: w.location})).groups.filter(g => g.selected).map(g => ({url: g.url, name: g.name})); D.browserNotice = ''; await collectInBrowser(w.location, groups, {backfill: queueCapable()}); if (/^Facebook browser collection:/.test(D.browserNotice || '')) failed = failed || D.browserNotice.replace(/^Facebook browser collection:\s*/, '');} catch (err) {failed = failed || err.message; D.autoNote = 'Auto-run: ' + err.message;}
     }
-    if (D.browserVersion && !/^0\.4\./.test(D.browserVersion)) {const wa = await waRun(false).catch(err => ({ok: false, error: err.message})); if (wa && wa.ok === false && !failed) D.autoNote = 'WhatsApp: ' + wa.error;}
-    } finally {await agentRequest('quiet', undefined, 15000, {on: false}).catch(() => {});}
+    } finally {D.fbAuto = false; await agentRequest('quiet', undefined, 15000, {on: false}).catch(() => {});}
     try {await fdb.doc('config/fbAutoRun').set({doneAt: Date.now(), ok: !failed, error: failed ? String(failed).slice(0, 200) : '', ...(failed ? {} : {okAt: Date.now()})}, {merge: true});} catch (err) {}
     D.autoNote = (failed ? 'Last auto-run had a problem ' : 'Last auto-run finished ') + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'}); redraw();
   }
@@ -448,7 +467,7 @@
   // The extension opens only chats whose title exactly matches a name below, reads the new messages, and this code turns
   // owner and tenant posts with a phone number into leads, with the same rules and duplicate checks as the inbox import.
   const WA_DEF = ['Hyderabad buddies - 5', 'PHF URGENT LIFE NEEDS', 'Chatter Box - Prestige', 'PHF daily necessities and queries'];
-  // Editable in Facebook leads > Setup > WhatsApp groups (Aman, 29 Dec). Stored in config/fbSettings.waGroups as [{name, on}].
+  // Editable in Lead generation > WhatsApp leads > Groups (Aman, 29 Dec). Stored in config/fbSettings.waGroups as [{name, on}].
   const waList = () => {const g = (D.fs || {}).waGroups; return (Array.isArray(g) && g.length ? g : WA_DEF).map(x => typeof x === 'string' ? {name: x, on: true} : {name: String(x.name || ''), on: x.on !== false}).filter(x => x.name);};
   const waGroups = () => waList().filter(x => x.on).map(x => x.name);
   const waDays = () => Math.min(30, Math.max(1, Number((D.fs || {}).waDays) || 7));
@@ -475,10 +494,10 @@
   }
   async function waRun(manual) {
     if (!FB.admin || D.waBusy || !D.browserReady) return {skipped: true};
+    if ((D.fs || {}).waOn === false && !manual) return {skipped: true, off: true};
     D.waBusy = true; redraw();
     const sum = {at: Date.now(), groups: [], added: 0, skipped: 0, reposted: 0, read: 0, ok: true, error: ''};
     try {
-      if ((D.fs || {}).waOn === false && !manual) return {skipped: true, off: true};
       let since = {}; try {since = ((await fdb.doc('config/waRun').get()).data() || {}).since || {};} catch (err) {}
       // Catch-up rule: a new group, or one not read for a while (Mac off, paused), is read back at most waDays days.
       const floor = Date.now() - waDays() * 864e5; for (const g of waGroups()) since[g] = Math.max(Number(since[g]) || 0, floor);
@@ -496,7 +515,7 @@
       }
       sum.since = since;
     } catch (err) {sum.ok = false; sum.error = String(err.message || err).slice(0, 200);}
-    try {await fdb.doc('config/waRun').set({...sum, doneAt: Date.now(), by: FB.user?.email || ''}, {merge: true});} catch (err) {}
+    try {await fdb.doc('config/waRun').set({...sum, doneAt: Date.now(), by: FB.user?.email || '', ...(sum.ok ? {okAt: Date.now()} : {})}, {merge: true});} catch (err) {}
     D.waLast = sum; D.waBusy = false; redraw();
     if (manual) D.notice = `WhatsApp groups: ${sum.read} messages read, ${sum.added} new leads, ${sum.reposted} reposts${sum.ok ? '' : ' · problem: ' + sum.error}`;
     return sum;
@@ -536,12 +555,12 @@
     const MI = INBOX.mac, macOk = MI && MI.lastRun && Date.now() - MI.lastRun < 30 * 60000; // Mac background importer (scripts/mac/inbox-importer) reported in the last 30 min
     if (macOk) {if (MI.retry) msgs.push(`${MI.retry} inbox file${MI.retry === 1 ? '' : 's'} had a save that failed on the Mac importer; it will be tried again.`);}
     else if (MI && MI.lastRun) msgs.push(`The Mac lead importer has not reported for ${hrs(MI.lastRun)} hours, so WhatsApp leads from ChatGPT may be waiting. Check that the Mac is awake.`);
-    else if (INBOX.state !== 'granted') msgs.push(`ChatGPT lead inbox is ${INBOX.handle ? 'waiting for folder access' : 'not connected'} in this Chrome, so WhatsApp leads are not being imported. <button class="btn primary" data-discovery="${INBOX.handle ? 'inboxAgain' : 'inboxConnect'}">${ic('key-round')} ${INBOX.handle ? 'Allow access again' : 'Connect the inbox folder'}</button> then choose <b>Allow on every visit</b>.`);
     else if (!macOk && INBOX.last?.retry) msgs.push(`${INBOX.last.retry} inbox file${INBOX.last.retry === 1 ? '' : 's'} had a save that failed; ${INBOX.last.retry === 1 ? 'it stays' : 'they stay'} in the folder and will be tried again.`);
     let cu = null; try {cu = window.stageApp().auth().currentUser;} catch (err) {}
     const authReady = typeof STAGE_READY !== 'undefined' && STAGE_READY;
-    if (authReady && !cu) msgs.push('The Facebook collector is signed out in this tab, so Facebook leads are not collected or copied to the desk. Open <b>Facebook leads</b> and sign in to the collector.');
+    if (authReady && !cu) msgs.push('The Facebook collector is signed out in this tab, so Facebook leads are not collected or copied to the desk. Open <b>Lead generation</b> and sign in to the collector.');
     else if (!D.browserReady && D.autoRun) msgs.push('The Rental Desk Chrome extension is not connected in this tab, so the Facebook auto-run cannot start.');
+    const W = D.waLast; if ((D.fs || {}).waOn !== false && W?.doneAt && W.ok === false && hrs(W.doneAt) < 24) msgs.push('Last WhatsApp read had a problem: ' + e(W.error || 'unknown') + '. See <b>Lead generation › WhatsApp leads</b>.');
     const A = D.autoRun; if (A?.doneAt && A.ok === false && hrs(A.doneAt) < 24) msgs.push(/did not respond/i.test(A.error || '') ? 'The last Facebook auto-run was cut off (Chrome restarted or crashed during it). It tries again by itself in about 5 minutes.' : 'Last Facebook auto-run had a problem: ' + e(A.error || 'unknown'));
     if (A?.at && hrs(A.at) >= 12) msgs.push(`Facebook auto-run has not started for ${hrs(A.at)} hours. Keep a Rental Desk tab open in Chrome with the extension connected.`);
     return msgs.length ? `<div class="fl-banner warn" role="alert" style="margin:0 0 12px">${ic('alert-triangle')} <span><b>Leads are not flowing in.</b> ${msgs.join(' ')}</span></div>` : '';
@@ -553,18 +572,6 @@
       <p class="place">ChatGPT (Codex on this Mac) saves the leads it finds as <b>gpt-…json</b> files in <b>Documents › RentalDesk-Inbox</b>, several times a day. This desk reads that folder every 10 minutes while a tab is open, adds new leads with a valid phone (same 7-day and duplicate rules), and moves each file to <b>done</b> with a result note. No AI credits are used for this.</p>
       <div class="row">${INBOX.state === 'granted' ? `<button class="btn" data-discovery="inboxScan">${ic('refresh-cw')} Check the folder now</button>` : INBOX.handle ? `<button class="btn primary" data-discovery="inboxAgain">${ic('key-round')} Allow access again</button>` : `<button class="btn primary" data-discovery="inboxConnect">${ic('folder-open')} Connect the inbox folder</button>`}<span class="place">${INBOX.handle ? 'When Chrome asks, choose <b>Allow on every visit</b>.' : 'Pick Documents › RentalDesk-Inbox. When Chrome asks, choose <b>Allow on every visit</b>.'}</span></div>
       ${L ? `<p class="fl-note">${L.error ? 'Last check failed: ' + e(L.error) : `Last check ${t(L.at)}: ${L.files} file${L.files === 1 ? '' : 's'}, ${L.added} new lead${L.added === 1 ? '' : 's'} added, ${L.skipped} skipped${Object.keys(L.reasons || {}).length ? ' (' + Object.entries(L.reasons).map(([k, v]) => e(k) + ' ×' + v).join(', ') + ')' : ''}.`}</p>` : ''}</section>`;
-  }
-  function waHtml() {
-    if (!D.waWatch && typeof fdb !== 'undefined') {D.waWatch = true; try {fdb.doc('config/waRun').onSnapshot(d => {D.waLast = d.exists ? d.data() : null; redraw();}, () => {});} catch (err) {}}
-    const L = D.waLast, t = x => new Date(x).toLocaleString('en-IN', {day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}), can = D.browserReady && D.browserVersion && !/^0\.4\./.test(D.browserVersion);
-    return `<section class="panel fl-panel"><div class="row"><h2>${ic('message-circle')} WhatsApp groups</h2><span class="grow"></span><span class="fl-pill ${!L ? 'warn' : L.ok ? 'ok' : 'bad'}">${!L ? 'Not run yet' : L.ok ? 'Working' : 'Problem'}</span></div>
-      <p class="place">Our Chrome extension reads these groups on WhatsApp Web in this Chrome, with each Facebook run (9:00 AM and evening). It opens only a chat whose title matches exactly, never a private chat, and never types or sends anything. No AI.</p>
-      <div class="fl-rule"><label class="fl-switch"><input type="checkbox" data-fs="waOn" ${(D.fs || {}).waOn === false ? '' : 'checked'}><span></span></label><div><b>Read WhatsApp groups with each auto-run</b><small>When a group is new, or was not read for a while (Mac off or paused), it is read back at most this many days. After that, each run reads only messages since the last run.</small></div><label class="fl-num">back <input type="number" min="1" max="30" data-fs="waDays" value="${e(waDays())}"> days</label></div>
-      <p class="place"><b>Groups</b> (type the name exactly as WhatsApp shows it; you must already be a member):</p>
-      <ul class="wa-list">${waList().map((g, i) => `<li class="row"><label class="fl-mini"><input type="checkbox" data-wa-on="${i}" ${g.on ? 'checked' : ''}> ${e(g.name)}</label><span class="grow"></span>${(L?.groups || []).find(x => x.group === g.name) ? `<span class="place">${e((L.groups.find(x => x.group === g.name).status === 'ok' ? 'last read ok' : L.groups.find(x => x.group === g.name).status))}</span>` : ''}<button class="btn link" data-discovery="waDel" data-i="${i}">Remove</button></li>`).join('')}</ul>
-      <div class="row"><input id="wa-new" placeholder="Exact WhatsApp group name" style="flex:1;min-width:200px"><button class="btn" data-discovery="waAdd">${ic('plus')} Add group</button></div>
-      <div class="row"><button class="btn" data-discovery="waRun" ${can && !D.waBusy ? '' : 'disabled'}>${ic('refresh-cw')} ${D.waBusy ? 'Reading…' : 'Read the groups now'}</button>${can ? '' : '<span class="place">Needs extension 0.5.0 or newer (Apply extension update below).</span>'}</div>
-      ${L ? `<p class="fl-note">Last read ${t(L.doneAt || L.at)}: ${L.read || 0} messages, ${L.added || 0} new leads, ${L.reposted || 0} reposts${L.ok ? '' : ' · ' + e(L.error || '')}.${(L.groups || []).length ? '<br>' + L.groups.map(g => e(g.group) + ': ' + (g.status === 'ok' ? g.read + ' read, ' + g.added + ' new' : e(g.status))).join(' · ') : ''}</p>` : ''}</section>`;
   }
   function ensureGroups() {
     const area = String(D.city || '').trim().length > 1 && String(D.locality || '').trim().length > 1;
@@ -1330,8 +1337,81 @@
           <div class="fl-acts">${sched.has(area.location.key) ? `<span class="fl-pill ok">${ic('calendar-check')} Scheduled</span>` : `<button class="btn fl-b-green" data-discovery="schArea" data-key="${e(area.location.key)}" ${D.busy ? 'disabled' : ''}>${ic('calendar-plus')} Schedule</button>`}<button class="btn fl-b-blue" data-discovery="areaOpen" data-key="${e(area.location.key)}" ${D.busy || D.browserBusy ? 'disabled' : ''}>${ic('inbox')} See leads</button></div></div>`;
       }).join('')}</div></details>`;
   }
+  function extHtml() {
+    const ver = D.browserVersion, extOk = D.browserReady, extOld = extOk && !wizCapable();
+    return `<section class="panel fl-panel"><div class="row"><h2>${ic('puzzle')} Chrome extension</h2><span class="fl-pill ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}">${extOk ? (extOld ? 'Update needed' : 'Connected') : 'Not connected'}${ver ? ' · ' + e(ver) : ''}</span><span class="grow"></span><button class="btn" data-discovery="agentCheck" ${D.browserBusy ? 'disabled' : ''}>${ic('plug-zap')} Check connection</button></div>
+        <p class="place">The extension reads Facebook and WhatsApp Web with your own signed-in Chrome. It never receives your passwords.</p>
+        ${extOk && !/^0\.4\.([4-9]|\d\d)|^0\.[5-9]|^[1-9]/.test(ver) ? `<div class="fl-banner warn">${ic('rotate-cw')}<span class="grow">A newer extension is on this computer. Open <b>chrome://extensions</b> and click reload ↻ on “TrustKeyper Rental Desk browser agent” once. After that, updates install from here.</span></div>` : extOk ? `<div class="row"><button class="btn" data-discovery="agentReload">${ic('rotate-cw')} Apply extension update</button><span class="place">Reloads the extension from its folder, then this page.</span></div>` : ''}
+        <ol class="fl-list"><li>Open <b>chrome://extensions</b> and switch on <b>Developer mode</b>.</li><li>Click <b>Load unpacked</b> and choose the folder <b>rental-desk-deploy › browser-extension</b> in your home folder.</li><li>Use the Chrome profile where Facebook is signed in, then refresh this page.</li></ol>
+        ${D.browserNotice && !D.browserBusy ? `<p class="fl-note">${e(D.browserNotice)}</p>` : ''}</section>`;
+  }
+  // ---- Lead generation (Aman, 29 Dec): one page with two sources, Facebook leads and WhatsApp leads. Each is the
+  // command center for what our Chrome extension does on this computer for that source. ----
+  const srcNow = () => D.src || (() => {try {return localStorage.getItem('rd.leadSrc') || 'fb';} catch (err) {return 'fb';}})();
+  function srcTop(src, bigBtn) {
+    const F = D.fs || FS_DEF, nWa = waGroups().length, nFb = D.catalog ? schVisible().filter(w => w.enabled).length : 0;
+    const item = (id, label, icon, sub) => `<button role="tab" aria-selected="${src === id}" class="${src === id ? 'on' : ''}" data-discovery="src" data-src="${id}">${ic(icon)}<span><b>${label}</b><small>${sub}</small></span></button>`;
+    return `<div class="head fl-head"><div><h1>${ic('radar')} Lead generation</h1><p class="sub">Where new leads come from. Our Chrome extension does the reading on this computer; what you set here tells it what to read and when.</p></div>${bigBtn}</div>
+      <nav class="lg-src" role="tablist">${item('fb', 'Facebook leads', 'facebook', F.autoOn ? (nFb ? nFb + ' search' + (nFb === 1 ? '' : 'es') + ' · ' : '') + 'auto 9 AM & ' + eveLabel(F) : 'Auto-run off')}${item('wa', 'WhatsApp leads', 'message-circle', F.waOn === false ? 'Auto-read off' : nWa + ' group' + (nWa === 1 ? '' : 's') + ' · auto ' + hLabel(waAm(F)) + ' & ' + hLabel(waPm(F)))}</nav>`;
+  }
+  function waLeads() {
+    const all = (typeof S !== 'undefined' && (S.allLeads || S.leads)) || [];
+    return all.filter(l => /^whatsapp/i.test(l.source || '') || /^whatsapp:/i.test(l.sourceUrl || '')).sort((a, b) => String(b.addedAt || b.postedAt || '').localeCompare(String(a.addedAt || a.postedAt || '')));
+  }
+  function waView() {
+    if (!D.waWatch && typeof fdb !== 'undefined') {D.waWatch = true; try {fdb.doc('config/waRun').onSnapshot(d => {D.waLast = d.exists ? d.data() : null; redraw();}, () => {});} catch (err) {}}
+    const F = D.fs || FS_DEF, L = D.waLast, on = F.waOn !== false, list = waList(), nOn = list.filter(g => g.on).length;
+    const ver = D.browserVersion, extOk = D.browserReady, can = extOk && ver && !/^0\.4\./.test(ver);
+    const t = x => x ? new Date(x).toLocaleString('en-IN', {day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}) : '';
+    const tab = D.wtab || 'groups', leads = waLeads(), weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
+    const lastRes = !L || !L.doneAt ? 'Not read yet' : L.ok ? `${t(L.doneAt)} · ${L.added || 0} new` : 'Problem · ' + t(L.doneAt);
+    const big = `<button class="btn primary fl-big" data-discovery="waRun" ${can && !D.waBusy ? '' : 'disabled'}>${ic('refresh-cw')} ${D.waBusy ? 'Reading…' : 'Read the groups now'}</button>`;
+    const head = srcTop('wa', big) + `<p class="sub lg-sub">Reads your WhatsApp groups on WhatsApp Web in this Chrome and turns posts with a phone number into Tenants and Properties. It opens only the groups listed here, never a private chat, and never types or sends anything. No AI.</p>
+      <div class="fl-status">
+        <button class="fl-stat ${extOk ? (can ? 'ok' : 'warn') : 'bad'}" data-discovery="wtab" data-tab="setup">${ic(extOk ? 'plug-zap' : 'plug')}<span><small>Chrome extension</small><b>${extOk ? (can ? 'Connected · ' + e(ver) : 'Update needed · ' + e(ver)) : 'Not connected'}</b></span></button>
+        <button class="fl-stat ${on ? 'ok' : 'warn'}" data-discovery="wtab" data-tab="rules">${ic(on ? 'calendar-clock' : 'calendar-x')}<span><small>Auto-read</small><b>${on ? 'On · ' + hLabel(waAm(F)) + ' & ' + hLabel(waPm(F)) : 'Off'}</b></span></button>
+        <button class="fl-stat ${!L || !L.doneAt ? 'warn' : L.ok ? 'ok' : 'bad'}" data-discovery="wtab" data-tab="groups" title="${e(L?.error || '')}">${ic('history')}<span><small>Last read</small><b>${e(lastRes)}</b></span></button>
+        <button class="fl-stat ${nOn ? 'ok' : 'warn'}" data-discovery="wtab" data-tab="leads">${ic('users')}<span><small>Leads from WhatsApp</small><b>${leads.filter(l => String(l.addedAt || '') >= weekAgo).length} this week · ${leads.length} total</b></span></button>
+      </div>
+      ${D.waBusy ? `<div class="fl-banner run"><span class="fl-spin"></span><span class="grow">Reading WhatsApp groups in Chrome… Keep the WhatsApp Web tab open.</span></div>` : D.notice ? `<div class="fl-banner info">${ic('info')}<span class="grow">${e(D.notice)}</span></div>` : ''}
+      ${L && L.doneAt && L.ok === false ? `<div class="fl-banner bad" role="alert">${ic('alert-triangle')}<span class="grow">Last read had a problem: ${e(L.error || 'unknown')}. ${/whatsapp web|not open|no tab|pane/i.test(L.error || '') ? 'Open web.whatsapp.com in this Chrome (one tab only) and keep it signed in.' : 'It tries again by itself.'}</span></div>` : ''}
+      ${!on ? `<div class="fl-banner warn">${ic('pause')}<span class="grow">Auto-read is off. Groups are read only when you press <b>Read the groups now</b>.</span><button class="btn" data-discovery="waOnNow">Turn it on</button></div>` : ''}
+      <details class="fl-how"><summary>${ic('help-circle')} How this works</summary><ol class="fl-steps">
+        <li><span>${ic('users')}</span><b>Join the group yourself</b><small>On your phone, then add its exact name here</small></li>
+        <li><span>${ic('message-circle')}</span><b>Keep WhatsApp Web open</b><small>One tab of web.whatsapp.com in this Chrome</small></li>
+        <li><span>${ic('calendar-clock')}</span><b>It reads by itself</b><small>${e(hLabel(waAm(F)))} and ${e(hLabel(waPm(F)))}, only new messages; catches up when Chrome is back</small></li>
+        <li><span>${ic('phone')}</span><b>Leads land in the desk</b><small>Posts with a phone number; reposts move the old lead up</small></li></ol></details>
+      <nav class="fl-tabs" role="tablist">${[['groups', 'Groups', 'users', nOn], ['leads', 'Leads found', 'inbox', leads.length], ['rules', 'Schedule & rules', 'sliders-horizontal', 0], ['setup', 'Setup', 'settings', can ? 0 : '!']].map(([id, n, i, c]) => `<button role="tab" aria-selected="${tab === id}" class="${tab === id ? 'on' : ''}" data-discovery="wtab" data-tab="${id}">${ic(i)} ${n}${c ? ` <b class="${c === '!' ? 'alert' : ''}">${c}</b>` : ''}</button>`).join('')}</nav>`;
+    let body = '';
+    if (tab === 'groups') {
+      const since = L?.since || {};
+      body = `<section class="panel fl-panel"><div class="row"><h2>${ic('users')} Groups to read (${nOn} of ${list.length} on)</h2></div>
+        <p class="place">Type the name exactly as WhatsApp shows it. You must already be a member. Untick a group to pause it without removing it.</p>
+        <div class="fl-table">${list.map((g, i) => {const r = (L?.groups || []).find(x => x.group === g.name);
+          return `<div class="fl-trow"><label class="fl-mini wa-name"><input type="checkbox" data-wa-on="${i}" ${g.on ? 'checked' : ''}> <b>${e(g.name)}</b></label><span class="place">${!g.on ? 'Paused' : r ? (r.status === 'ok' ? `Last run: ${r.read} read, ${r.added} new${r.reposted ? ', ' + r.reposted + ' reposts' : ''}` : 'Problem: ' + e(r.status)) : 'Not read yet'}${since[g.name] ? ' · read up to ' + e(t(since[g.name])) : ''}</span><div class="fl-acts"><button class="btn link" data-discovery="waDel" data-i="${i}">${ic('trash-2')} Remove</button></div></div>`;}).join('') || '<p class="place">No groups yet. Add one below.</p>'}</div>
+        <div class="row" style="margin-top:12px"><input id="wa-new" placeholder="Exact WhatsApp group name" style="flex:1;min-width:220px"><button class="btn primary" data-discovery="waAdd">${ic('plus')} Add group</button></div>
+        <p class="place">A new group is read back ${waDays()} days the first time (change it in Schedule &amp; rules).</p></section>`;
+    } else if (tab === 'leads') {
+      const k = D.waKind || 'all', rows = leads.filter(l => k === 'all' || (k === 'tenant' ? l.kind === 'tenant' : l.kind !== 'tenant')).slice(0, 60);
+      body = `<section class="panel fl-panel"><div class="row"><h2>${ic('inbox')} Leads from WhatsApp <small class="place">· newest first</small></h2></div>
+        <div class="fl-filters">${[['all', 'All'], ['owner', 'Properties'], ['tenant', 'Tenants']].map(([id, n]) => `<button class="fl-chipbtn ${k === id ? 'on' : ''}" data-discovery="waKind" data-k="${id}">${n}</button>`).join('')}</div>
+        ${rows.length ? `<div class="fl-table">${rows.map(l => `<div class="fl-trow"><span class="fl-pill ${l.kind === 'tenant' ? 'warn' : 'ok'}">${l.kind === 'tenant' ? 'Tenant' : 'Property'}</span><b class="wa-name">${e(l.name || l.phone || 'No name')}</b><span class="place">${e([l.bhk || l.requirement, l.amountText, l.locality || l.society, String(l.source || '').replace(/^WhatsApp\\s*·\\s*/i, '')].filter(Boolean).join(' · '))}${l.addedAt ? ' · added ' + e(t(l.addedAt)) : ''}</span><div class="fl-acts"><button class="btn fl-b-blue" data-discovery="waOpen" data-id="${e(l.id)}">${ic('external-link')} Open</button></div></div>`).join('')}</div>` : `<div class="fl-empty">${ic('inbox')}<p>No WhatsApp leads yet. Press <b>Read the groups now</b> or wait for the next auto-read.</p></div>`}</section>`;
+    } else if (tab === 'rules') {
+      body = `<section class="panel fl-panel"><h2>${ic('sliders-horizontal')} Schedule &amp; rules</h2>
+        <div class="fl-rule"><label class="fl-switch"><input type="checkbox" data-fs="waOn" ${on ? 'checked' : ''}><span></span></label><div><b>Read the groups automatically</b><small>Twice a day at the times on the right. Separate from the Facebook auto-run, so either can be off. If Chrome or the Mac was off, it reads as soon as they are back. While it reads, extensions known to crash Chrome (Careerflow) are paused and turned back on after.</small></div><span class="fl-num">at <input type="number" min="5" max="12" data-fs="waAm" value="${e(waAm(F))}" ${on ? '' : 'disabled'}> AM and <input type="number" min="13" max="23" data-fs="waPm" value="${e(waPm(F))}" ${on ? '' : 'disabled'}>:00</span></div>
+        <div class="fl-rule"><span class="fl-switch-ph">${ic('history')}</span><div><b>How far back to read</b><small>For a new group, or one not read for a while. After that, each read picks up only messages since the last one.</small></div><label class="fl-num">back <input type="number" min="1" max="30" data-fs="waDays" value="${e(waDays())}"> days</label></div>
+        <div class="fl-rule"><span class="fl-switch-ph">${ic('filter')}</span><div><b>What becomes a lead</b><small>A post with a phone number that offers a home or room (to-let, available, flatmate or replacement wanted: added to Properties) or asks for one (looking for, need, required: added to Tenants). Sale, furniture, maid and similar posts are skipped. The same phone posting again moves the old lead up instead of adding a copy. Leads older than the Facebook "last N days" rule are skipped too.</small></div></div>
+        <div class="fl-rule"><span class="fl-switch-ph">${ic('shield-check')}</span><div><b>What it never does</b><small>Never opens a private chat or a group that is not on the list, never types, sends, reacts, joins or leaves. If a title does not match exactly, it closes the chat and reads nothing.</small></div></div></section>`;
+    } else {
+      body = extHtml() + `<section class="panel fl-panel"><h2>${ic('message-circle')} WhatsApp Web</h2><ol class="fl-list"><li>Open <a href="https://web.whatsapp.com" target="_blank" rel="noopener">web.whatsapp.com</a> in this Chrome and link your phone once.</li><li>Keep exactly one WhatsApp Web tab. If WhatsApp shows "Use here" in a second tab, close that tab without clicking the button.</li><li>Keep a Rental Desk tab open too; the reading starts from here.</li></ol></section>
+        <details class="panel fl-panel"><summary>${ic('archive')} Old: ChatGPT lead inbox (paused since 29 Dec)</summary>${inboxHtml()}</details>`;
+    }
+    return head + body;
+  }
   function view() {
-    if (!FB.admin) return '<div class="empty"><h1>Facebook leads</h1><p>This workspace is available to desk admins.</p></div>';
+    if (!FB.admin) return '<div class="empty"><h1>Lead generation</h1><p>This workspace is available to desk admins.</p></div>';
+    fsInit();
+    if (srcNow() === 'wa') return waView();
     const sources = D.catalog?.sources || [], states = D.catalog?.states || [];
     const disabled = D.busy ? 'disabled' : '';
     const when = r => String(r.listedAt || r.firstSeenAt || r.createdAt || r.lastSeenAt || '');
@@ -1346,7 +1426,7 @@
     const stopBtn = D.areaBusy ? '<button class="btn" data-discovery="areasStop">' + ic('pause') + ' Pause</button>' : D.browserBusy ? `<button class="btn" data-discovery="agentStop" ${D.browserStop ? 'disabled' : ''}>${ic('pause')} ${D.browserStop ? 'Pausing…' : 'Pause'}</button>` : D.groupManaging ? '<button class="btn" data-discovery="groupStop">' + ic('pause') + ' Pause</button>' : '';
     const TR = todayRun(scheds);
     const tabs = [['areas', 'Searches', 'search', active], ['groups', 'Facebook groups', 'users', D.facebookGroups.filter(g => g.membership === 'member').length], ['leads', 'Leads found', 'inbox', D.records.length], ['manual', 'Add manually', 'file-plus-2', 0], ['setup', 'Setup', 'settings', extOk && !extOld ? 0 : '!']];
-    const head = `<div class="head fl-head"><div><h1>${ic('radar')} Facebook leads</h1><p class="sub">Finds rental leads in Facebook groups and property sites for your areas, every day. Leads with a phone number go straight into Tenants, Properties or Brokers.</p></div><button class="btn primary fl-big" data-discovery="areasRun" ${!D.catalog || D.busy || D.browserBusy ? 'disabled' : ''}>${ic('refresh-cw')} Fetch new leads now</button></div>
+    const head = srcTop('fb', `<button class="btn primary fl-big" data-discovery="areasRun" ${!D.catalog || D.busy || D.browserBusy ? 'disabled' : ''}>${ic('refresh-cw')} Fetch new leads now</button>`) + `<p class="sub lg-sub">Finds rental leads in Facebook groups and property sites for your areas, every day. Leads with a phone number go straight into Tenants, Properties or Brokers.</p>
       <div class="fl-status">
         <button class="fl-stat ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}" data-discovery="tab" data-tab="setup">${ic(extOk ? 'plug-zap' : 'plug')}<span><small>Chrome extension</small><b>${extOk ? (extOld ? 'Update needed · ' + e(ver) : 'Connected · ' + e(ver)) : 'Not connected'}</b></span></button>
         <button class="fl-stat ${user ? 'ok' : 'bad'}" data-discovery="tab" data-tab="setup">${ic('user-round-check')}<span><small>Collector account</small><b>${e(user || 'Not signed in')}</b></span></button>
@@ -1359,7 +1439,7 @@
       <details class="fl-how" ${D.howOpen ? 'open' : ''}><summary>${ic('help-circle')} How this works</summary><ol class="fl-steps">
         <li><span>${ic('search')}</span><b>Create a search</b><small>Where to look, which sources, keywords</small></li>
         <li><span>${ic('users')}</span><b>Join Facebook groups</b><small>Find, paste or pick groups; you choose what to join</small></li>
-        <li><span>${ic('calendar-clock')}</span><b>It runs by itself</b><small>9:00 AM daily, and every few hours while the desk is open</small></li>
+        <li><span>${ic('calendar-clock')}</span><b>It runs by itself</b><small>9:00 AM and ${e(eveLabel(D.fs || FS_DEF))} daily, and catches up when Chrome is back</small></li>
         <li><span>${ic('phone')}</span><b>Leads land in the desk</b><small>Only posts with a phone number; brokers flagged</small></li></ol></details>
       <nav class="fl-tabs" role="tablist">${tabs.map(([id, t, i, n]) => `<button role="tab" aria-selected="${tab === id}" class="${tab === id ? 'on' : ''}" data-discovery="tab" data-tab="${id}">${ic(i)} ${t}${n ? ` <b class="${n === '!' ? 'alert' : ''}">${n}</b>` : ''}</button>`).join('')}</nav>`;
     if (!D.catalog) return head + `<section class="panel"><p>${D.loading ? 'Loading…' : 'Could not reach the collector.'}</p>${!D.loading ? '<button class="btn" data-discovery="retry">' + ic('rotate-cw') + ' Retry</button>' : ''}</section>${wizardHtml()}`;
@@ -1388,12 +1468,7 @@
         <label class="discovery-check"><input type="checkbox" data-discovery-field="media" ${D.media ? 'checked' : ''}> I have rights to store the included image links.</label>
         <div class="row"><label class="btn">${ic('upload')} Choose file<input type="file" id="discovery-file" accept="application/json,.json" class="sr" ${disabled}></label><span class="place">${D.rows ? e(D.filename) + ' · ' + D.rows.length + ' records' : 'No file chosen'}</span><span class="grow"></span><button class="btn primary" data-discovery="import" ${!D.rows || !D.authorized || D.reference.trim().length < 5 || D.busy ? 'disabled' : ''}>${ic('upload')} Import</button></div>
         ${D.importResult?.errors.length ? `<ul class="discovery-warning">${D.importResult.errors.map(er => `<li>Row ${er.row}: ${e(er.message)}</li>`).join('')}</ul>` : ''}</section>`;
-    else body = rulesHtml() + waHtml() + inboxHtml() + brokerLearnHtml() + `<section class="panel fl-panel"><div class="row"><h2>${ic('puzzle')} Chrome extension</h2><span class="fl-pill ${extOk ? (extOld ? 'warn' : 'ok') : 'bad'}">${extOk ? (extOld ? 'Update needed' : 'Connected') : 'Not connected'}${ver ? ' · ' + e(ver) : ''}</span><span class="grow"></span><button class="btn" data-discovery="agentCheck" ${D.browserBusy ? 'disabled' : ''}>${ic('plug-zap')} Check connection</button></div>
-        <p class="place">The extension reads Facebook with your own signed-in Chrome. It never receives your passwords.</p>
-        ${extOk && !/^0\.4\.([4-9]|\d\d)|^0\.[5-9]|^[1-9]/.test(ver) ? `<div class="fl-banner warn">${ic('rotate-cw')}<span class="grow">A newer extension is on this computer. Open <b>chrome://extensions</b> and click reload ↻ on “TrustKeyper Rental Desk browser agent” once. After that, updates install from here.</span></div>` : extOk ? `<div class="row"><button class="btn" data-discovery="agentReload">${ic('rotate-cw')} Apply extension update</button><span class="place">Reloads the extension from its folder, then this page.</span></div>` : ''}
-        <ol class="fl-list"><li>Open <b>chrome://extensions</b> and switch on <b>Developer mode</b>.</li><li>Click <b>Load unpacked</b> and choose the folder <b>RentalDesk-Facebook-Extension</b> (in Downloads › TrustKeyper-Collector-Handoff).</li><li>Use the Chrome profile where Facebook is signed in, then refresh this page.</li></ol>
-        ${D.browserNotice && !D.browserBusy ? `<p class="fl-note">${e(D.browserNotice)}</p>` : ''}</section>
-      <section class="panel fl-panel"><div class="row"><h2>${ic('user-round-check')} Collector account</h2><span class="grow"></span><button class="btn" data-act="sgout">${ic('log-out')} Switch account</button></div><p class="place">Signed in as <b>${e(user || '—')}</b>. Groups and schedules are saved under this account.</p></section>
+    else body = rulesHtml() + brokerLearnHtml() + extHtml() + `<section class="panel fl-panel"><div class="row"><h2>${ic('user-round-check')} Collector account</h2><span class="grow"></span><button class="btn" data-act="sgout">${ic('log-out')} Switch account</button></div><p class="place">Signed in as <b>${e(user || '—')}</b>. Groups and schedules are saved under this account.</p></section>
       <section class="panel fl-panel"><div class="row"><h2>${ic('database')} Sources</h2><span class="grow"></span><button class="btn" data-discovery="checkSources" ${disabled}>${ic('shield-check')} Check access</button></div><p class="place">Which sites can be searched. Sites that need a partner feed are reported, not scraped.</p>
         <div class="discovery-sources">${sources.map(x => `<div class="discovery-source"><b>${e(x.name)}</b><span class="fl-pill ${x.id === 'facebook' ? (D.browserReady ? 'ok' : 'bad') : x.connected ? 'ok' : x.searchable ? 'warn' : ''}">${x.id === 'facebook' ? 'Via Chrome extension' : x.connected ? x.method === 'public_page' ? 'Public pages' : 'Feed connected' : x.searchable ? 'Needs access' : 'Import only'}</span><small>${e(x.access)}${x.termsUrl ? ' <a href="' + e(x.termsUrl) + '" target="_blank" rel="noopener noreferrer">Terms</a>' : ''}</small>${D.catalog.sourceChecks?.[x.id] ? `<small>${e(D.catalog.sourceChecks[x.id].status.replaceAll('_', ' '))} · ${e(timestamp(D.catalog.sourceChecks[x.id].checkedAt))}</small>` : ''}</div>`).join('')}</div></section>`;
     return head + body + wizardHtml();
@@ -1490,6 +1565,11 @@
     case 'schLook': D.sch.look = button.dataset.v; redraw(); break;
     case 'grpListOpen': {const w = schVisible().find(x => x.location.key === button.dataset.key); if (w) {D.dtab = 'groups'; D.stateCode = w.location.stateCode; D.city = w.location.city; D.locality = w.location.locality; D.groupLocation = null; D.facebookGroups = []; redraw(); ensureGroups();} break;}
     case 'tab': D.dtab = button.dataset.tab; redraw(); if (D.dtab === 'groups') ensureGroups(); break;
+    case 'src': D.src = button.dataset.src; try {localStorage.setItem('rd.leadSrc', D.src);} catch (err) {} D.notice = ''; redraw(); window.scrollTo(0, 0); break;
+    case 'wtab': D.wtab = button.dataset.tab; redraw(); break;
+    case 'waKind': D.waKind = button.dataset.k; redraw(); break;
+    case 'waOnNow': fsSave({waOn: true}); break;
+    case 'waOpen': if (typeof goLead === 'function') goLead(button.dataset.id); break;
     case 'errClose': D.error = ''; redraw(); break;
     case 'inboxConnect': inboxConnect(false); break;
     case 'inboxAgain': inboxConnect(true); break;
