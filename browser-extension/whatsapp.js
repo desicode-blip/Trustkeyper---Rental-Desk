@@ -15,13 +15,22 @@ async function rentalDeskWhatsApp({group, sinceMs, maxScrolls = 30}) {
 
   const headerTitle = () => {
     const h = document.querySelector('#main header'); if (!h) return '';
-    const t = h.querySelector('span[title]') || h.querySelector('[dir="auto"]');
-    return t ? (t.getAttribute('title') || t.textContent) : '';
+    // 0.5.1: the chat name is the header's first span[dir=auto]; the header's span[title] is the member list (WhatsApp Web, Dec 2026).
+    const t = h.querySelector('span[dir="auto"]');
+    return t ? t.textContent : (h.querySelector('span[title]')?.getAttribute('title') || '');
   };
   const rowFor = () => [...side().querySelectorAll('span[title]')].find(s => norm(s.getAttribute('title')) === want);
   const open = el => {
-    const row = el.closest('[role="listitem"], [role="row"], [tabindex]') || el;
-    for (const type of ['mousedown', 'mouseup', 'click']) row.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, view: window}));
+    const r = el.getBoundingClientRect(), o = {bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true};
+    el.dispatchEvent(new PointerEvent('pointerdown', o)); el.dispatchEvent(new MouseEvent('mousedown', o));
+    el.dispatchEvent(new PointerEvent('pointerup', {...o, buttons: 0})); el.dispatchEvent(new MouseEvent('mouseup', {...o, buttons: 0})); el.dispatchEvent(new MouseEvent('click', {...o, buttons: 0}));
+  };
+  // 0.5.1: the chat-list search is now a plain text input (it was contenteditable). Never the message box, which is inside #main.
+  const searchBox = () => document.querySelector('#side input[type="text"], #side [contenteditable="true"]');
+  const setSearch = (box, v) => {
+    box.focus();
+    if (box.tagName === 'INPUT') {Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, v); box.dispatchEvent(new Event('input', {bubbles: true}));}
+    else {document.execCommand('selectAll', false); if (v) document.execCommand('insertText', false, v); else document.execCommand('delete', false);}
   };
 
   let found = norm(headerTitle()) === want;
@@ -29,10 +38,11 @@ async function rentalDeskWhatsApp({group, sinceMs, maxScrolls = 30}) {
     let el = rowFor();
     if (!el) {
       // Search by the exact group title. Only the chat list's title spans are matched; message previews are never clicked.
-      const box = document.querySelector('#side [contenteditable="true"]');
+      const box = searchBox();
       if (!box) return {status: 'no_search_box', messages: []};
-      box.focus(); document.execCommand('selectAll', false); document.execCommand('insertText', false, group);
-      for (let i = 0; i < 8 && !(el = rowFor()); i++) await sleep(700);
+      if (box.value || box.textContent) {setSearch(box, ''); await sleep(800);}
+      setSearch(box, group);
+      for (let i = 0; i < 14 && !(el = rowFor()); i++) await sleep(700);
     }
     if (!el) {escape(); return {status: 'group_not_found', messages: []};}
     open(el);
@@ -77,7 +87,7 @@ async function rentalDeskWhatsApp({group, sinceMs, maxScrolls = 30}) {
   const seen = new Set();
   const messages = read().filter(m => {const t = when(m.pre); if (!t || t < sinceMs || !m.text.trim()) return false; const k = m.id || m.pre + m.text.slice(0, 40); if (seen.has(k)) return false; seen.add(k); m.at = t; return true;});
   // Leave the chat list as it was: clear the search box (never the message box).
-  const box = document.querySelector('#side [contenteditable="true"]');
-  if (box && box.textContent) {box.focus(); document.execCommand('selectAll', false); document.execCommand('delete', false);}
+  const box = searchBox();
+  if (box && (box.value || box.textContent)) setSearch(box, '');
   return {status: 'ok', messages};
 }

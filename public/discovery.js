@@ -322,9 +322,9 @@
     if (!slot || okAt >= slot) return;
     // A failed run is retried soon: after 5 minutes when the browser agent simply did not answer (usually Chrome had just
     // restarted or crashed), otherwise after 30 minutes. A run that is still marked started but never finished (tab closed
-    // or Chrome crashed mid-run) counts as failed after 20 minutes.
+    // or Chrome crashed mid-run) counts as failed after 90 minutes.
     const retryGap = /did not respond|took too long|not responding/i.test(err0) ? 5 * 60000 : 30 * 60000;
-    const gap = last < slot ? 0 : unfinished ? 20 * 60000 : !lastOk ? retryGap : 0;
+    const gap = last < slot ? 0 : unfinished ? 90 * 60000 : !lastOk ? retryGap : 0; // a full run takes about an hour, so only a run silent for 90 min counts as cut off
     if (Date.now() - last < gap) return;
     try {await fdb.doc('config/fbAutoRun').set({at: Date.now(), by: FB.user?.email || '', ...(okAt ? {okAt} : {})});} catch (err) {return;}
     D.autoNote = 'Auto-run started ' + new Date().toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit'});
@@ -460,7 +460,9 @@
     const owner = new RegExp('\\b(available|for rent|to[- ]?let|on rent|rent out|vacant|ready to move|for lease)\\b', 'i').test(text) && new RegExp(HOME_W, 'i').test(text);
     if (!tenant && !owner) return null;
     if (/\b(for sale|sell(ing)?|resale|plot|maid|cook|driver|tailor|car|bike|furniture|sofa|fridge)\b/i.test(text) && !/\b(rent|lease|tenant)\b/i.test(text)) return null;
-    const kind = tenant && !/\bavailable for rent\b/i.test(text) ? 'tenant' : 'owner';
+    // "flatmate/roommate needed" or "looking for a flatmate" is someone offering a room, so it is an owner-side room offer.
+    const flatmate = /\b(flat ?mate|room ?mate|room ?partner|replacement)\b/i.test(text);
+    const kind = tenant && !flatmate && !/\bavailable for rent\b/i.test(text) ? 'tenant' : 'owner';
     const sender = (/\]\s*([^:]+):\s*$/.exec(m.pre || '') || [])[1] || '';
     const ph = ((text.match(/(?:\+?91[\s-]?)?[6-9](?:[\s-]?\d){9}(?!\d)/g) || [])[0]) || (/^\+?[\d\s-]{10,}$/.test(sender.trim()) ? sender : '');
     const bhk = (/(\d(?:\.5)?)\s*bhk/i.exec(text) || [])[1];

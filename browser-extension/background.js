@@ -342,7 +342,9 @@ async function whatsappRead(message) {
   if (waBusy) throw new Error('WhatsApp reading is already running.');
   waBusy = true;
   try {
-    let [tab] = await chrome.tabs.query({url: 'https://web.whatsapp.com/*'}), created = false;
+    // 0.5.1: WhatsApp Web works in one tab at a time; with several open, use the one that shows the chat list.
+    const waTabs = await chrome.tabs.query({url: 'https://web.whatsapp.com/*'}); let tab = waTabs[0], created = false;
+    for (const t of waTabs) {const [r] = await chrome.scripting.executeScript({target: {tabId: t.id}, func: () => !!document.querySelector('#pane-side')}).catch(() => [{}]); if (r?.result) {tab = t; break;}}
     if (!tab) {tab = await chrome.tabs.create({url: 'https://web.whatsapp.com/', active: false}); created = true;}
     for (let i = 0; i < 60; i++) {const t = await chrome.tabs.get(tab.id); if (t.status === 'complete') break; await pause(1000);}
     const sinceMs = Date.now() - 7 * 864e5; // first read of a group goes back 7 days; later reads start where the last one ended

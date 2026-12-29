@@ -2,6 +2,15 @@
 
 Baseline: Ajay's handoff build of the *Rental Desk Browser Collector* (`TrustKeyper-Collector-Handoff-2026-11-28`), which only allowed the collector's staging site (`trustkeyper-rental-staging.web.app`).
 
+## 0.5.1 — 29 Dec 2026
+
+**WhatsApp Web layout changes (tested on Aman's Mac, all 4 groups read).**
+- Header title is the header's first `span[dir=auto]` (its `span[title]` is now the member list).
+- Opening a chat needs pointer events at the row's centre (pointerdown/mousedown/pointerup/mouseup/click).
+- Chat-list search is a plain `input[type=text]` in `#side` (was contenteditable); the value is set through the native setter. Never the message box in `#main`.
+- With several WhatsApp Web tabs, the one showing `#pane-side` is used.
+- Desk: "flatmate/roommate needed" posts are room offers (owner), not tenants; a run counts as cut off only after 90 min (a full run takes about an hour).
+
 ## 0.5.0 — 29 Dec 2026
 
 **Reads the named WhatsApp groups on WhatsApp Web (replaces GPT's WhatsApp reading).**
