@@ -468,8 +468,15 @@
   // owner and tenant posts with a phone number into leads, with the same rules and duplicate checks as the inbox import.
   const WA_DEF = ['Hyderabad buddies - 5', 'PHF URGENT LIFE NEEDS', 'Chatter Box - Prestige', 'PHF daily necessities and queries'];
   // Editable in Lead generation > WhatsApp leads > Groups (Aman, 29 Dec). Stored in config/fbSettings.waGroups as [{name, on}].
-  const waList = () => {const g = (D.fs || {}).waGroups; return (Array.isArray(g) && g.length ? g : WA_DEF).map(x => typeof x === 'string' ? {name: x, on: true} : {name: String(x.name || ''), on: x.on !== false}).filter(x => x.name);};
-  const waGroups = () => waList().filter(x => x.on).map(x => x.name);
+  const waList = () => {const g = (D.fs || {}).waGroups; return (Array.isArray(g) && g.length ? g : WA_DEF).map(x => typeof x === 'string' ? {name: x, on: true, phone: ''} : {name: String(x.name || ''), on: x.on !== false, phone: String(x.phone || '')}).filter(x => x.name);};
+  // Which WhatsApp number the groups are read with (Aman, 29 Dec). Each group can say which number it was joined with;
+  // WhatsApp Web shows one number at a time, so only groups joined with the number set here are read.
+  const digits = v => String(v || '').replace(/\D/g, '').slice(-10);
+  const waPhone = () => digits((D.fs || {}).waPhone);
+  const waGroupPhone = g => digits(g.phone) || waPhone();
+  const waMine = g => !waPhone() || waGroupPhone(g) === waPhone();
+  const fmtPh = v => {const d = digits(v); return d.length === 10 ? '+91 ' + d.slice(0, 5) + ' ' + d.slice(5) : (v || '');};
+  const waGroups = () => waList().filter(x => x.on && waMine(x)).map(x => x.name);
   const waDays = () => Math.min(30, Math.max(1, Number((D.fs || {}).waDays) || 7));
   const waSaveList = list => fsSave({waGroups: list});
   const HOME_W = '(flat|house|home|apartment|villa|room|accommodation|\\d(?:\\.5)?\\s*bhk|1\\s*rk|studio|duplex|penthouse)';
@@ -501,7 +508,10 @@
       let since = {}; try {since = ((await fdb.doc('config/waRun').get()).data() || {}).since || {};} catch (err) {}
       // Catch-up rule: a new group, or one not read for a while (Mac off, paused), is read back at most waDays days.
       const floor = Date.now() - waDays() * 864e5; for (const g of waGroups()) since[g] = Math.max(Number(since[g]) || 0, floor);
-      const {result} = await agentRequest('whatsappRead', undefined, 15 * 60000, {groups: waGroups(), since});
+      if (!waGroups().length) throw new Error(waList().some(x => x.on) ? 'No group is joined with the WhatsApp number set here (' + fmtPh(waPhone()) + ').' : 'No groups are switched on.');
+      const {result} = await agentRequest('whatsappRead', undefined, 15 * 60000, {groups: waGroups(), since, phone: waPhone()});
+      if (result.me) sum.me = result.me;
+      if (result.wrongNumber) throw new Error('WhatsApp Web in this Chrome is linked to ' + fmtPh(result.me) + ', not ' + fmtPh(waPhone()) + '. Link the right number in WhatsApp Web, or change the number in WhatsApp leads.');
       for (const g of result.groups || []) {
         const row = {group: g.group, status: g.status, read: (g.messages || []).length, added: 0, skipped: 0, reposted: 0};
         for (const m of g.messages || []) {
@@ -1385,10 +1395,20 @@
     let body = '';
     if (tab === 'groups') {
       const since = L?.since || {};
-      body = `<section class="panel fl-panel"><div class="row"><h2>${ic('users')} Groups to read (${nOn} of ${list.length} on)</h2></div>
+      const via = F.waVia === 'app' ? 'app' : 'web', W = D.waWho, linked = (W && W.me) || L?.me || '', ph = waPhone();
+      const match = !ph || !linked ? '' : digits(linked) === ph ? `<span class="fl-pill ok">${ic('check')} WhatsApp Web is on this number</span>` : `<span class="fl-pill bad">${ic('alert-triangle')} WhatsApp Web is on ${e(fmtPh(linked))}</span>`;
+      body = `<section class="panel fl-panel"><h2>${ic('smartphone')} Reading with</h2>
+        <div class="wa-with"><label class="field"><span class="lab">WhatsApp number</span><input data-wa-set="waPhone" inputmode="tel" value="${e(ph ? fmtPh(ph) : '')}" placeholder="+91 98xxx xxxxx"><small class="place">The number whose groups are read. Groups joined with another number are skipped.</small></label>
+          <div class="field"><span class="lab">Read through</span>
+            <label class="fl-mini"><input type="radio" name="wa-via" data-wa-via="1" value="web" ${via === 'web' ? 'checked' : ''}> <b>WhatsApp Web in Chrome</b> <span class="fl-pill ok">Working</span></label>
+            <label class="fl-mini"><input type="radio" name="wa-via" data-wa-via="1" value="app" ${via === 'app' ? 'checked' : ''} disabled> <b>WhatsApp app on the Mac</b> <span class="fl-pill warn">Not available yet</span></label>
+            <small class="place">The Chrome extension can only read WhatsApp Web. You can keep using the WhatsApp app at the same time: the same number can be open in the app and in WhatsApp Web together.</small></div></div>
+        <div class="row">${match || (linked ? `<span class="place">WhatsApp Web is on ${e(fmtPh(linked))}</span>` : '<span class="place">Linked number not checked yet.</span>')}<span class="grow"></span><button class="btn" data-discovery="waWho" ${can ? '' : 'disabled'}>${ic('scan-search')} Check WhatsApp Web</button></div>
+        ${W?.error ? `<p class="fl-note">${e(W.error)}</p>` : W && !W.open ? '<p class="fl-note">No WhatsApp Web tab is open in this Chrome.</p>' : W?.tabs > 1 ? `<p class="fl-note">${W.tabs} WhatsApp Web tabs are open. Keep one.</p>` : ''}</section>
+        <section class="panel fl-panel"><div class="row"><h2>${ic('users')} Groups to read (${nOn} of ${list.length} on)</h2></div>
         <p class="place">Type the name exactly as WhatsApp shows it. You must already be a member. Untick a group to pause it without removing it.</p>
         <div class="fl-table">${list.map((g, i) => {const r = (L?.groups || []).find(x => x.group === g.name);
-          return `<div class="fl-trow"><label class="fl-mini wa-name"><input type="checkbox" data-wa-on="${i}" ${g.on ? 'checked' : ''}> <b>${e(g.name)}</b></label><span class="place">${!g.on ? 'Paused' : r ? (r.status === 'ok' ? `Last run: ${r.read} read, ${r.added} new${r.reposted ? ', ' + r.reposted + ' reposts' : ''}` : 'Problem: ' + e(r.status)) : 'Not read yet'}${since[g.name] ? ' · read up to ' + e(t(since[g.name])) : ''}</span><div class="fl-acts"><button class="btn link" data-discovery="waDel" data-i="${i}">${ic('trash-2')} Remove</button></div></div>`;}).join('') || '<p class="place">No groups yet. Add one below.</p>'}</div>
+          return `<div class="fl-trow"><label class="fl-mini wa-name"><input type="checkbox" data-wa-on="${i}" ${g.on ? 'checked' : ''}> <b>${e(g.name)}</b></label><label class="fl-mini wa-ph" title="The WhatsApp number this group was joined with">Joined with <input data-wa-ph="${i}" inputmode="tel" value="${e(fmtPh(waGroupPhone(g)))}" placeholder="${e(fmtPh(waPhone()) || 'number')}"></label><span class="place">${!g.on ? 'Paused' : !waMine(g) ? 'Not read: joined with another number' : r ? (r.status === 'ok' ? `Last run: ${r.read} read, ${r.added} new${r.reposted ? ', ' + r.reposted + ' reposts' : ''}` : 'Problem: ' + e(r.status)) : 'Not read yet'}${since[g.name] ? ' · read up to ' + e(t(since[g.name])) : ''}</span><div class="fl-acts"><button class="btn link" data-discovery="waDel" data-i="${i}">${ic('trash-2')} Remove</button></div></div>`;}).join('') || '<p class="place">No groups yet. Add one below.</p>'}</div>
         <div class="row" style="margin-top:12px"><input id="wa-new" placeholder="Exact WhatsApp group name" style="flex:1;min-width:220px"><button class="btn primary" data-discovery="waAdd">${ic('plus')} Add group</button></div>
         <p class="place">A new group is read back ${waDays()} days the first time (change it in Schedule &amp; rules).</p></section>`;
     } else if (tab === 'leads') {
@@ -1485,6 +1505,9 @@
   }
 
   document.addEventListener('change', event => {
+    if (event.target.dataset.waPh !== undefined) {const list = waList(), i = Number(event.target.dataset.waPh); if (list[i]) {const d = digits(event.target.value); list[i].phone = d && d !== waPhone() ? d : ''; waSaveList(list);} return;}
+    if (event.target.dataset.waSet === 'waPhone') {const d = digits(event.target.value); if (!d || d.length === 10) fsSave({waPhone: d}); else {D.notice = 'Type a 10-digit WhatsApp number.'; redraw();} return;}
+    if (event.target.dataset.waVia) {fsSave({waVia: event.target.value}); return;}
     if (event.target.dataset.waOn !== undefined) {const list = waList(), i = Number(event.target.dataset.waOn); if (list[i]) {list[i].on = event.target.checked; waSaveList(list);} return;}
     if (event.target.dataset.fs) {const k = event.target.dataset.fs; fsSave({[k]: event.target.type === 'checkbox' ? event.target.checked : Math.max(1, Number(event.target.value) || 1)}); return;}
     if (event.target.dataset.schSrc !== undefined && D.sch) {const id = event.target.dataset.schSrc; event.target.checked ? D.sch.sources.add(id) : D.sch.sources.delete(id); redraw(); return;}
@@ -1569,6 +1592,7 @@
     case 'wtab': D.wtab = button.dataset.tab; redraw(); break;
     case 'waKind': D.waKind = button.dataset.k; redraw(); break;
     case 'waOnNow': fsSave({waOn: true}); break;
+    case 'waWho': agentRequest('whatsappWho', undefined, 20000).then(r => {D.waWho = {...r.result, at: Date.now()}; redraw();}).catch(err => {D.waWho = {error: /did not respond|unknown|not allowed/i.test(err.message) ? 'Needs extension 0.5.2 (Apply extension update in Setup).' : err.message, at: Date.now()}; redraw();}); break;
     case 'waOpen': if (typeof goLead === 'function') goLead(button.dataset.id); break;
     case 'errClose': D.error = ''; redraw(); break;
     case 'inboxConnect': inboxConnect(false); break;

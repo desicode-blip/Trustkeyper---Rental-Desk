@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Rental Desk Browser Collector",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Collects rental posts from Facebook and from named WhatsApp groups (read only) for the Rental Desk.",
   "permissions": [
     "scripting",

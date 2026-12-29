@@ -198,6 +198,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   // Lets the desk apply an updated extension from disk without opening chrome://extensions.
   if (message.action === 'reloadAgent') {respond({result: {reloading: true}}); setTimeout(() => chrome.runtime.reload(), 300); return false;}
   if (message.action === 'quiet') {setQuiet(message.on === true).then(result => respond({result})).catch(error => respond({error: error.message})); return true;}
+  if (message.action === 'whatsappWho') {whatsappWho().then(result => respond({result})).catch(error => respond({error: error.message})); return true;}
   if (message.action === 'whatsappRead') {whatsappRead(message).then(result => respond({result})).catch(error => respond({error: error.message})); return true;}
   if (message.action === 'ping') {respond({ready: true, version: rentalDeskConfig.version, features: ['broad_search', 'batches', 'group_membership', 'saved_queue', 'group_keywords', 'post_keywords', 'fresh_days', 'whatsapp_groups']}); return false;}
   if (['collect', 'continue', 'ack', 'pause', 'discoverGroups', 'ackDiscovery'].includes(message.action) && !/^[a-f0-9]{32}$/.test(message.scope || '')) {
@@ -336,6 +337,22 @@ chrome.runtime.onStartup.addListener(() => {setQuiet(false).catch(() => {});});
 // WhatsApp Web group reading (0.5.0). Reuses an open WhatsApp Web tab (WhatsApp allows only one), or opens one in the background.
 // The desk sends the exact group names; whatsapp.js only reads a chat whose header matches one of them exactly.
 let waBusy = false;
+// 0.5.2: the phone number WhatsApp Web is linked to, read from WhatsApp Web's own storage ("last-wid-md" = "<number>:<device>@c.us").
+// Only the number is read; nothing is opened or changed.
+async function waLinkedNumber(tabId) {
+  const [r] = await chrome.scripting.executeScript({target: {tabId}, func: () => {try {const v = localStorage.getItem('last-wid-md') || localStorage.getItem('last-wid') || ''; const m = /(\d{8,15})/.exec(String(v).replace(/"/g, '')); return m ? m[1] : '';} catch (e) {return '';}}}).catch(() => [{}]);
+  return r?.result || '';
+}
+async function waPickTab() {
+  const waTabs = await chrome.tabs.query({url: 'https://web.whatsapp.com/*'}); let tab = null;
+  for (const t of waTabs) {const [r] = await chrome.scripting.executeScript({target: {tabId: t.id}, func: () => !!document.querySelector('#pane-side')}).catch(() => [{}]); if (r?.result) {tab = t; break;}}
+  return {tab: tab || waTabs[0] || null, count: waTabs.length};
+}
+async function whatsappWho() {
+  const {tab, count} = await waPickTab();
+  if (!tab) return {open: false, tabs: 0, me: ''};
+  return {open: true, tabs: count, me: await waLinkedNumber(tab.id)};
+}
 async function whatsappRead(message) {
   const groups = (Array.isArray(message.groups) ? message.groups : []).map(g => String(g || '').trim()).filter(Boolean).slice(0, 12);
   if (!groups.length) throw new Error('No WhatsApp groups given.');
@@ -347,6 +364,10 @@ async function whatsappRead(message) {
     for (const t of waTabs) {const [r] = await chrome.scripting.executeScript({target: {tabId: t.id}, func: () => !!document.querySelector('#pane-side')}).catch(() => [{}]); if (r?.result) {tab = t; break;}}
     if (!tab) {tab = await chrome.tabs.create({url: 'https://web.whatsapp.com/', active: false}); created = true;}
     for (let i = 0; i < 60; i++) {const t = await chrome.tabs.get(tab.id); if (t.status === 'complete') break; await pause(1000);}
+    const me = await waLinkedNumber(tab.id);
+    // The desk can say which number this account must be; if WhatsApp Web is linked to another one, read nothing.
+    const want = String(message.phone || '').replace(/\D/g, '').slice(-10);
+    if (want && me && me.slice(-10) !== want) return {groups: [], created, me, wrongNumber: true};
     const sinceMs = Date.now() - 7 * 864e5; // first read of a group goes back 7 days; later reads start where the last one ended
     const out = [];
     for (const group of groups) {
@@ -357,6 +378,6 @@ async function whatsappRead(message) {
       } catch (e) {out.push({group, status: 'error', error: String(e.message || e).slice(0, 200), messages: []});}
       await pause(1500);
     }
-    return {groups: out, created};
+    return {groups: out, created, me};
   } finally {waBusy = false;}
 }

@@ -176,3 +176,7 @@
 .wa-name{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
 .fl-switch-ph{display:inline-flex;width:44px;justify-content:center;color:var(--muted)}.fl-switch-ph svg{width:20px;height:20px}
 @media (max-width:640px){.lg-src{grid-template-columns:1fr}}
+.wa-with{display:grid;grid-template-columns:minmax(220px,1fr) 2fr;gap:16px;margin:8px 0}
+.wa-with .field{display:flex;flex-direction:column;gap:6px}.wa-with .fl-mini{display:flex;align-items:center;gap:8px}
+.wa-ph{white-space:nowrap;color:var(--muted);font-size:13px}.wa-ph input{width:150px;margin-left:6px}
+@media (max-width:760px){.wa-with{grid-template-columns:1fr}}

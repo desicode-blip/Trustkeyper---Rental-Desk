@@ -2,6 +2,13 @@
 
 Baseline: Ajay's handoff build of the *Rental Desk Browser Collector* (`TrustKeyper-Collector-Handoff-2026-11-28`), which only allowed the collector's staging site (`trustkeyper-rental-staging.web.app`).
 
+## 0.5.2 — 29 Dec 2026
+
+**Knows which WhatsApp number it is reading (Aman, 29 Dec).**
+- Reads the number WhatsApp Web is linked to from WhatsApp Web's own storage (`last-wid-md`); nothing is opened or changed.
+- New action `whatsappWho` (open tab? how many tabs? linked number) for the desk's Setup check.
+- `whatsappRead` takes an optional `phone`: if WhatsApp Web is linked to a different number, it reads nothing and returns `wrongNumber`.
+
 ## 0.5.1 — 29 Dec 2026
 
 **WhatsApp Web layout changes (tested on Aman's Mac, all 4 groups read).**
