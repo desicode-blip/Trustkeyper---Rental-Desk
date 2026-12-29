@@ -317,7 +317,7 @@
   const waPm = F => Math.min(23, Math.max(13, Number(F.waPm) || eveHour(F)));
   const hLabel = h => (h > 12 ? h - 12 : h) + ':00 ' + (h >= 12 ? 'PM' : 'AM');
   async function waTick() {
-    const F = D.fs || FS_DEF; if (F.waOn === false || !FB.admin || D.busy || D.browserBusy || D.fbAuto || D.waBusy || D.bulk?.running || !D.browserReady || D.extStale) return;
+    const F = D.fs || FS_DEF; if (F.waOn === false || F.waVia === 'app' || !FB.admin || D.busy || D.browserBusy || D.fbAuto || D.waBusy || D.bulk?.running || !D.browserReady || D.extStale) return;
     if (!D.browserVersion || /^0\.4\./.test(D.browserVersion)) return;
     const am = new Date(); am.setHours(waAm(F), 0, 0, 0); const pm = new Date(); pm.setHours(waPm(F), 0, 0, 0);
     const slot = Date.now() >= pm.getTime() ? pm.getTime() : Date.now() >= am.getTime() ? am.getTime() : 0; if (!slot) return;
@@ -502,6 +502,7 @@
   async function waRun(manual) {
     if (!FB.admin || D.waBusy || !D.browserReady) return {skipped: true};
     if ((D.fs || {}).waOn === false && !manual) return {skipped: true, off: true};
+    if ((D.fs || {}).waVia === 'app') {if (manual) {D.notice = 'Reading is set to the WhatsApp app, which our Chrome extension cannot read. Switch to WhatsApp Web in WhatsApp leads › Groups.'; redraw();} return {skipped: true, app: true};}
     D.waBusy = true; redraw();
     const sum = {at: Date.now(), groups: [], added: 0, skipped: 0, reposted: 0, read: 0, ok: true, error: ''};
     try {
@@ -1386,6 +1387,7 @@
       </div>
       ${D.waBusy ? `<div class="fl-banner run"><span class="fl-spin"></span><span class="grow">Reading WhatsApp groups in Chrome… Keep the WhatsApp Web tab open.</span></div>` : D.notice ? `<div class="fl-banner info">${ic('info')}<span class="grow">${e(D.notice)}</span></div>` : ''}
       ${L && L.doneAt && L.ok === false ? `<div class="fl-banner bad" role="alert">${ic('alert-triangle')}<span class="grow">Last read had a problem: ${e(L.error || 'unknown')}. ${/whatsapp web|not open|no tab|pane/i.test(L.error || '') ? 'Open web.whatsapp.com in this Chrome (one tab only) and keep it signed in.' : 'It tries again by itself.'}</span></div>` : ''}
+      ${F.waVia === 'app' ? `<div class="fl-banner bad">${ic('alert-triangle')}<span class="grow">Set to the WhatsApp app, so <b>no WhatsApp leads are being collected</b>. Our Chrome extension can only read WhatsApp Web.</span><button class="btn" data-discovery="waWeb">Use WhatsApp Web</button></div>` : ''}
       ${!on ? `<div class="fl-banner warn">${ic('pause')}<span class="grow">Auto-read is off. Groups are read only when you press <b>Read the groups now</b>.</span><button class="btn" data-discovery="waOnNow">Turn it on</button></div>` : ''}
       <details class="fl-how"><summary>${ic('help-circle')} How this works</summary><ol class="fl-steps">
         <li><span>${ic('users')}</span><b>Join the group yourself</b><small>On your phone, then add its exact name here</small></li>
@@ -1402,8 +1404,9 @@
         <div class="wa-with"><label class="field"><span class="lab">WhatsApp number</span><input data-wa-set="waPhone" inputmode="tel" value="${e(ph ? fmtPh(ph) : '')}" placeholder="+91 98xxx xxxxx"><small class="place">The number whose groups are read. Groups joined with another number are skipped.</small></label>
           <div class="field"><span class="lab">Read through</span>
             <label class="fl-mini"><input type="radio" name="wa-via" data-wa-via="1" value="web" ${via === 'web' ? 'checked' : ''}> <b>WhatsApp Web in Chrome</b> <span class="fl-pill ok">Working</span></label>
-            <label class="fl-mini"><input type="radio" name="wa-via" data-wa-via="1" value="app" ${via === 'app' ? 'checked' : ''} disabled> <b>WhatsApp app on the Mac</b> <span class="fl-pill warn">Not available yet</span></label>
-            <small class="place">The Chrome extension can only read WhatsApp Web. You can keep using the WhatsApp app at the same time: the same number can be open in the app and in WhatsApp Web together.</small></div></div>
+            <label class="fl-mini"><input type="radio" name="wa-via" data-wa-via="1" value="app" ${via === 'app' ? 'checked' : ''}> <b>WhatsApp app on the Mac</b></label>
+            <small class="wa-warn">${ic('alert-triangle')} If you choose the app, no leads are collected from WhatsApp. Our tool is a Chrome extension, so it can only read WhatsApp Web open in Chrome.</small>
+            <small class="place">You can keep using the WhatsApp app too: the same number can be open in the app and in WhatsApp Web at the same time.</small></div></div>
         <div class="row">${match || (linked ? `<span class="place">WhatsApp Web is on ${e(fmtPh(linked))}</span>` : '<span class="place">Linked number not checked yet.</span>')}<span class="grow"></span><button class="btn" data-discovery="waWho" ${can ? '' : 'disabled'}>${ic('scan-search')} Check WhatsApp Web</button></div>
         ${W?.error ? `<p class="fl-note">${e(W.error)}</p>` : W && !W.open ? '<p class="fl-note">No WhatsApp Web tab is open in this Chrome.</p>' : W?.tabs > 1 ? `<p class="fl-note">${W.tabs} WhatsApp Web tabs are open. Keep one.</p>` : ''}</section>
         <section class="panel fl-panel"><div class="row"><h2>${ic('users')} Groups to read (${nOn} of ${list.length} on)</h2></div>
@@ -1593,6 +1596,7 @@
     case 'wtab': D.wtab = button.dataset.tab; redraw(); break;
     case 'waKind': D.waKind = button.dataset.k; redraw(); break;
     case 'waOnNow': fsSave({waOn: true}); break;
+    case 'waWeb': fsSave({waVia: 'web'}); break;
     case 'waWho': agentRequest('whatsappWho', undefined, 20000).then(r => {D.waWho = {...r.result, at: Date.now()}; redraw();}).catch(err => {D.waWho = {error: /did not respond|unknown|not allowed/i.test(err.message) ? 'Needs extension 0.5.2 (Apply extension update in Setup).' : err.message, at: Date.now()}; redraw();}); break;
     case 'waOpen': if (typeof goLead === 'function') goLead(button.dataset.id); break;
     case 'errClose': D.error = ''; redraw(); break;

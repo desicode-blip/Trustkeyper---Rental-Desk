@@ -180,3 +180,4 @@
 .wa-with .field{display:flex;flex-direction:column;gap:6px}.wa-with .fl-mini{display:flex;align-items:center;gap:8px}
 .wa-ph{white-space:nowrap;color:var(--muted);font-size:13px}.wa-ph input{width:150px;margin-left:6px}
 @media (max-width:760px){.wa-with{grid-template-columns:1fr}}
+.wa-warn{display:flex;gap:6px;align-items:flex-start;color:#a15c00;font-size:12.5px;margin:-2px 0 4px 26px}.wa-warn svg{width:14px;height:14px;flex:none;margin-top:2px}
