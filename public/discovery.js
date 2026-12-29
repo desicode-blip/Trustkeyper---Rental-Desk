@@ -448,7 +448,11 @@
   // The extension opens only chats whose title exactly matches a name below, reads the new messages, and this code turns
   // owner and tenant posts with a phone number into leads, with the same rules and duplicate checks as the inbox import.
   const WA_DEF = ['Hyderabad buddies - 5', 'PHF URGENT LIFE NEEDS', 'Chatter Box - Prestige', 'PHF daily necessities and queries'];
-  const waGroups = () => {const g = (D.fs || {}).waGroups; return Array.isArray(g) && g.length ? g : WA_DEF;};
+  // Editable in Facebook leads > Setup > WhatsApp groups (Aman, 29 Dec). Stored in config/fbSettings.waGroups as [{name, on}].
+  const waList = () => {const g = (D.fs || {}).waGroups; return (Array.isArray(g) && g.length ? g : WA_DEF).map(x => typeof x === 'string' ? {name: x, on: true} : {name: String(x.name || ''), on: x.on !== false}).filter(x => x.name);};
+  const waGroups = () => waList().filter(x => x.on).map(x => x.name);
+  const waDays = () => Math.min(30, Math.max(1, Number((D.fs || {}).waDays) || 7));
+  const waSaveList = list => fsSave({waGroups: list});
   const HOME_W = '(flat|house|home|apartment|villa|room|accommodation|\\d(?:\\.5)?\\s*bhk|1\\s*rk|studio|duplex|penthouse)';
   function waParse(m, group) {
     const text = String(m.text || '').replace(/\s+/g, ' ').trim(); if (text.length < 25) return null;
@@ -472,7 +476,10 @@
     D.waBusy = true; redraw();
     const sum = {at: Date.now(), groups: [], added: 0, skipped: 0, reposted: 0, read: 0, ok: true, error: ''};
     try {
+      if ((D.fs || {}).waOn === false && !manual) return {skipped: true, off: true};
       let since = {}; try {since = ((await fdb.doc('config/waRun').get()).data() || {}).since || {};} catch (err) {}
+      // Catch-up rule: a new group, or one not read for a while (Mac off, paused), is read back at most waDays days.
+      const floor = Date.now() - waDays() * 864e5; for (const g of waGroups()) since[g] = Math.max(Number(since[g]) || 0, floor);
       const {result} = await agentRequest('whatsappRead', undefined, 15 * 60000, {groups: waGroups(), since});
       for (const g of result.groups || []) {
         const row = {group: g.group, status: g.status, read: (g.messages || []).length, added: 0, skipped: 0, reposted: 0};
@@ -550,7 +557,10 @@
     const L = D.waLast, t = x => new Date(x).toLocaleString('en-IN', {day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}), can = D.browserReady && D.browserVersion && !/^0\.4\./.test(D.browserVersion);
     return `<section class="panel fl-panel"><div class="row"><h2>${ic('message-circle')} WhatsApp groups</h2><span class="grow"></span><span class="fl-pill ${!L ? 'warn' : L.ok ? 'ok' : 'bad'}">${!L ? 'Not run yet' : L.ok ? 'Working' : 'Problem'}</span></div>
       <p class="place">Our Chrome extension reads these groups on WhatsApp Web in this Chrome, with each Facebook run (9:00 AM and evening). It opens only a chat whose title matches exactly, never a private chat, and never types or sends anything. No AI.</p>
-      <p class="place"><b>Groups:</b> ${waGroups().map(e).join(' · ')}</p>
+      <div class="fl-rule"><label class="fl-switch"><input type="checkbox" data-fs="waOn" ${(D.fs || {}).waOn === false ? '' : 'checked'}><span></span></label><div><b>Read WhatsApp groups with each auto-run</b><small>When a group is new, or was not read for a while (Mac off or paused), it is read back at most this many days. After that, each run reads only messages since the last run.</small></div><label class="fl-num">back <input type="number" min="1" max="30" data-fs="waDays" value="${e(waDays())}"> days</label></div>
+      <p class="place"><b>Groups</b> (type the name exactly as WhatsApp shows it; you must already be a member):</p>
+      <ul class="wa-list">${waList().map((g, i) => `<li class="row"><label class="fl-mini"><input type="checkbox" data-wa-on="${i}" ${g.on ? 'checked' : ''}> ${e(g.name)}</label><span class="grow"></span>${(L?.groups || []).find(x => x.group === g.name) ? `<span class="place">${e((L.groups.find(x => x.group === g.name).status === 'ok' ? 'last read ok' : L.groups.find(x => x.group === g.name).status))}</span>` : ''}<button class="btn link" data-discovery="waDel" data-i="${i}">Remove</button></li>`).join('')}</ul>
+      <div class="row"><input id="wa-new" placeholder="Exact WhatsApp group name" style="flex:1;min-width:200px"><button class="btn" data-discovery="waAdd">${ic('plus')} Add group</button></div>
       <div class="row"><button class="btn" data-discovery="waRun" ${can && !D.waBusy ? '' : 'disabled'}>${ic('refresh-cw')} ${D.waBusy ? 'Reading…' : 'Read the groups now'}</button>${can ? '' : '<span class="place">Needs extension 0.5.0 or newer (Apply extension update below).</span>'}</div>
       ${L ? `<p class="fl-note">Last read ${t(L.doneAt || L.at)}: ${L.read || 0} messages, ${L.added || 0} new leads, ${L.reposted || 0} reposts${L.ok ? '' : ' · ' + e(L.error || '')}.${(L.groups || []).length ? '<br>' + L.groups.map(g => e(g.group) + ': ' + (g.status === 'ok' ? g.read + ' read, ' + g.added + ' new' : e(g.status))).join(' · ') : ''}</p>` : ''}</section>`;
   }
@@ -1398,6 +1408,7 @@
   }
 
   document.addEventListener('change', event => {
+    if (event.target.dataset.waOn !== undefined) {const list = waList(), i = Number(event.target.dataset.waOn); if (list[i]) {list[i].on = event.target.checked; waSaveList(list);} return;}
     if (event.target.dataset.fs) {const k = event.target.dataset.fs; fsSave({[k]: event.target.type === 'checkbox' ? event.target.checked : Math.max(1, Number(event.target.value) || 1)}); return;}
     if (event.target.dataset.schSrc !== undefined && D.sch) {const id = event.target.dataset.schSrc; event.target.checked ? D.sch.sources.add(id) : D.sch.sources.delete(id); redraw(); return;}
     if (event.target.dataset.sch && D.sch) {D.sch[event.target.dataset.sch] = event.target.value; return;}
@@ -1482,6 +1493,8 @@
     case 'inboxAgain': inboxConnect(true); break;
     case 'inboxScan': inboxScan(true); break;
     case 'waRun': waRun(true); break;
+    case 'waAdd': {const v = String(document.getElementById('wa-new')?.value || '').replace(/\s+/g, ' ').trim(); if (v && !waList().some(g => g.name.toLowerCase() === v.toLowerCase())) waSaveList([...waList(), {name: v.slice(0, 100), on: true}]); break;}
+    case 'waDel': {const i = Number(button.dataset.i); const list = waList(); if (list[i]) {list.splice(i, 1); waSaveList(list);} break;}
     case 'blPreview': S.blPreview = !S.blPreview; redraw(); break;
     case 'blRetrain': window.BL && (window.BL.model = null, window.BL.train().then(() => redraw())); break;
     case 'agentReload': agentRequest('reloadAgent', undefined, 5000).catch(() => {}).finally(() => setTimeout(() => location.reload(), 2500)); break;
