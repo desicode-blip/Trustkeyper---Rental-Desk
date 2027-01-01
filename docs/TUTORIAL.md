@@ -13,7 +13,7 @@ For sales executives, admins and any AI agent picking up the work. Each section 
 - **Forgot password?** on the log-in screen sends a reset link.
 
 ## 2. Moving around
-- Left menu (top bar on tablets and phones): **Today's work, Matches, Tenants, Properties, Brokers, Follow-ups, Help & feedback, Profile**.
+- Left menu (top bar on tablets and phones): **Today's work, Matches, Tenants, Properties, Agents, Follow-ups, Help & feedback, Profile**.
 - The **Rental Desk logo** always takes you back to **Today's work**.
 - Numbers beside menu items = calls waiting there.
 
@@ -32,7 +32,7 @@ Within follow-ups and new leads, the side that is short for matching (tenants or
 - **Filter**:
   - **Date added**: tap the first date, then the last date; days in between light up (hovering previews the range). Quick picks: Today, Yesterday, Last 7 days, Last 30 days, This month. **Apply** / **Clear**; the ✕ on the pill clears it.
   - **Sources**: Facebook, WhatsApp, Existing sheet, Other online, Manual.
-  - **Contacts**: Golden leads, Has phone, Missing phone, Brokers, Sheet updates to review.
+  - **Contacts**: Golden leads, Has phone, Missing phone, Agents, Sheet updates to review.
   - An active filter turns green.
 
 ## 5. A lead card
@@ -71,9 +71,9 @@ Tell the person their call is being noted.
 - **Deals done** tab keeps closed deals; a renewal reminder is set for 10 months later.
 
 ## 9. The tenant's side (link sent on WhatsApp)
-1. Tenant opens the link: photos, rent card, facts, "What happens next", broker.
+1. Tenant opens the link: photos, rent card, facts, "What happens next", property agent.
 2. **Book a visit · Free**: pick a day (next 7 days) and a time inside the owner's visit hours (at least 1 hour ahead), name, 10-digit phone.
-3. Booked page: **4-digit visit code** to tell the broker after the visit, reminders, Google Calendar, Maps, **Cancel visit**, **I visited the place**.
+3. Booked page: **4-digit visit code** to tell the property agent after the visit, reminders, Google Calendar, Maps, **Cancel visit**, **I visited the place**.
 4. After the visit: **Did you like it?** Yes / No. Everything lands back in the desk (section 8).
 - **Not for me** on the page tells the desk early.
 

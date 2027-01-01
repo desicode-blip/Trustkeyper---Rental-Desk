@@ -71,7 +71,7 @@
     const lastOut = (l.callHistory || []).slice(-1)[0]?.outcome || '';
     return `<tr data-row="${e(l.id)}" class="${opt.sel ? 'sel' : ''}">
       ${opt.pick ? `<td class="qd-pick"><input type="checkbox" data-q="pick" data-id="${e(l.id)}" ${opt.sel ? 'checked' : ''} aria-label="Add to call list"></td>` : ''}
-      <td><span class="qd-kind ${own ? 'own' : 'ten'}">${own ? 'Home' : 'Tenant'}</span>${isBroker(l) ? '<span class="qd-brk">Broker</span>' : ''}</td>
+      <td><span class="qd-kind ${own ? 'own' : 'ten'}">${own ? 'Home' : 'Tenant'}</span>${isBroker(l) ? '<span class="qd-brk">Agent</span>' : ''}</td>
       <td class="qd-who"><b class="nodict">${e(l.name || (own ? 'Owner' : 'Tenant'))}</b>${p ? `<a class="qd-tel" href="tel:+91${e(p)}">${e(p)}</a>` : '<span class="qd-ph">no number</span>'}</td>
       ${cell(l, 'area', areaTxt(l), 'Add area')}
       ${cell(l, 'bhk', bhkTxt(bhkOf(l)), 'BHK?')}
@@ -98,7 +98,7 @@
       <div class="qd-search"><span class="qd-sicon">${ic('search')}</span><input id="qd-q" data-q="q" value="${e(Q.q)}" placeholder="e.g. 3bhk gachibowli under 60k  ·  tenants 2bhk kondapur  ·  prestige" autocomplete="off">${Q.q ? '<button class="btn link" data-q="clear">Clear</button>' : ''}</div>
       <div class="qd-bar">
         <div class="qd-seg">${[['both', 'All'], ['owner', 'Homes'], ['tenant', 'Tenants']].map(([k, t]) => `<button class="${Q.kind === k ? 'on' : ''}" data-q="kind" data-k="${k}">${t}</button>`).join('')}</div>
-        ${chip(Q.fresh, 'data-q="fresh"', 'Last 30 days', 'clock')}${chip(Q.due, 'data-q="due"', 'Follow-ups due', 'calendar-clock')}${chip(Q.brokers, 'data-q="brokers"', 'Show brokers', 'briefcase')}
+        ${chip(Q.fresh, 'data-q="fresh"', 'Last 30 days', 'clock')}${chip(Q.due, 'data-q="due"', 'Follow-ups due', 'calendar-clock')}${chip(Q.brokers, 'data-q="brokers"', 'Show agents', 'briefcase')}
         <span class="qd-count" id="qd-count">${all.length} ${all.length === 1 ? 'lead' : 'leads'}${hints.length ? ' · ' + e(hints.join(' · ')) : ''}</span></div>
       <div id="qd-body">${tableHtml(list)}${all.length > list.length ? `<div class="qd-more"><button class="btn" data-q="more">Show ${Math.min(80, all.length - list.length)} more</button></div>` : ''}</div>
     </div>`;
@@ -131,7 +131,7 @@
     return `<div class="qd-ov" data-q="mclose"><section class="qd-panel" role="dialog" aria-modal="true" aria-label="Matches">
       <div class="qd-phead"><div><p class="qd-eyebrow">${own ? 'Tenants for this home' : 'Homes for this tenant'}</p><h2 class="nodict">${e(src.name || (own ? 'Owner' : 'Tenant'))} <small>${e(facts)}</small></h2></div><button class="btn" data-q="mclose">${ic('x')} Close</button></div>
       <p class="sub">Best fit first: same or nearby area, same BHK, ${own ? 'budget covers the rent' : 'rent within budget'}, posted recently. Tick the ones to call.</p>
-      ${list.length ? tableHtml(list, {pick: true}) : `<p class="qd-empty">No good matches yet. ${!areasOf(src).length || bhkOf(src) == null || money(src) == null ? 'Fill in the area, BHK and ' + (own ? 'rent' : 'budget') + ' on this lead to get better matches.' : 'Try again when new leads come in, or turn on Show brokers.'}</p>`}
+      ${list.length ? tableHtml(list, {pick: true}) : `<p class="qd-empty">No good matches yet. ${!areasOf(src).length || bhkOf(src) == null || money(src) == null ? 'Fill in the area, BHK and ' + (own ? 'rent' : 'budget') + ' on this lead to get better matches.' : 'Try again when new leads come in, or turn on Show agents.'}</p>`}
       ${picked.length ? `<div class="qd-calllist"><h3>${ic('list-checks')} Call list · ${picked.length}</h3>
         ${picked.map(({l}) => `<div class="qd-cl"><b class="nodict">${e(l.name || '—')}</b><a class="btn" href="tel:+91${e(ph(l))}">${ic('phone')} ${e(ph(l))}</a><span class="qd-cl-meta">${e([areaTxt(l), bhkTxt(bhkOf(l)), moneyTxt(money(l))].filter(Boolean).join(' · '))}</span>
           <span class="qd-cl-acts">${[['interested', 'Interested', 'thumbs-up'], ['visit', 'Visit booked', 'calendar-check'], ['no', 'Not interested', 'thumbs-down'], ['noans', 'No answer', 'phone-missed']].map(([k, t, i]) => `<button class="btn ${(Q.done?.[l.id] === k) ? 'on' : ''}" data-q="mout" data-o="${k}" data-id="${e(l.id)}">${ic(i)} ${t}</button>`).join('')}</span></div>`).join('')}
